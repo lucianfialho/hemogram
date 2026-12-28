@@ -10,7 +10,7 @@ blood build -o hemogram
 ```
 
 Supported: `graph`/`flowchart` with `TD`, `TB`, `LR`; `[ ]`, `( )`, `(( ))`, `((( )))`, `([ ])`, `[( )]`, `[[ ]]`,
-`{ }`, `{{ }}`, `> ]`, `[/ /]`, `[\ \]`, `[/ \]`, `[\ /]` nodes; `A & B --> C`; `classDef`, `class`, `:::` and `style`
+`{ }`, `{{ }}`, `> ]`, `[/ /]`, `[\ \]`, `[/ \]`, `[\ /]` nodes; `A & B --> C`; `<br/>` in labels; hyphens inside ids; `classDef`, `class`, `:::` and `style`
 (`fill`, `stroke`, `stroke-width`, `stroke-dasharray`, `color`, `font-family`, `font-size`, `font-weight`, `font-style`;
 also `fontFamily` and `fontSize` in `%%{init}%%`. The command line estimates text width, so an unusual font may not fit;
 the playground measures it; `click` and `linkStyle` are ignored); links `-->`, `---`, `==>`,

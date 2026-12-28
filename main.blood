@@ -135,6 +135,21 @@ test "leaves room for a label between two columns" {
     assert g.nodes[1].lo - g.nodes[0].hi > label_width(g, g.edges[0].label, 14)
 }
 
+test "takes hyphens inside an id but not from a link" {
+    let g = parse("graph TD\n api-gateway-->user-db\n user-db-.->cache\n cache---api-gateway")?
+    assert g.nodes.len() == 3
+    assert g.edges.len() == 3
+    assert g.nodes[1].id == "user-db"
+}
+
+test "breaks a label at <br/> and grows the box" {
+    let g = parse("graph TD\n A[one<br/>two<br>three] -->|yes<br />no| B[one]")?
+    assert g.nodes[0].label == "one\ntwo\nthree"
+    assert g.edges[0].label == "yes\nno"
+    layout(mut g)
+    assert g.nodes[0].h == g.nodes[1].h + 36
+}
+
 test "refuses a link to a subgraph and an unclosed one" {
     assert (try parse("graph TD\n subgraph s\n A\n end\n B-->s")).is_err()
     assert (try parse("graph TD\n subgraph s\n A")).is_err()

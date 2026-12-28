@@ -40,7 +40,17 @@ fn is_id_byte(b: u8) -> bool {
 
 fn unquote(s: str) -> str {
     let t = s.trim()
-    if t.len() >= 2 && t.starts_with("\"") && t.ends_with("\"") { t[1..t.len() - 1].clone() } else { t }
+    let bare: str = if t.len() >= 2 && t.starts_with("\"") && t.ends_with("\"") { t[1..t.len() - 1].clone() } else { t }
+    bare.replace("<br />", "\n").replace("<br/>", "\n").replace("<br>", "\n")
+}
+
+/// Where the id starting at `start` ends. A hyphen belongs to it only between two
+/// id characters, so `api-gateway-->db` reads as expected.
+fn id_end(s: str, start: u64) -> u64 {
+    let j = start
+    while j < s.len() && (is_id_byte(s.byte(j))
+        || (s.byte(j) == 45 && j > start && j + 1 < s.len() && is_id_byte(s.byte(j + 1)))) { j += 1 }
+    j
 }
 
 fn Graph.upsert(mut g: Graph, id: str, label: str, shape: Shape, explicit: bool) -> u64 {
@@ -60,8 +70,7 @@ fn Graph.upsert(mut g: Graph, id: str, label: str, shape: Shape, explicit: bool)
 /// Reads one node at `start` and returns (node index, position after it).
 fn read_node(mut g: Graph, s: str, start: u64, line: u64) -> (u64, u64) fails { ParseError } {
     let i = skip_spaces(s, start)
-    let j = i
-    while j < s.len() && is_id_byte(s.byte(j)) { j += 1 }
+    let j = id_end(s, i)
     if j == i { fail .Bad { line: line } }
     let id: str = s[i..j].clone()
 
@@ -272,7 +281,7 @@ fn read_group(mut g: Graph, rest: str, parent: u64) -> u64 {
             title = unquote(rest[at + 1..rest.len() - 1].clone())
         }
     }
-    g.groups.push(Group { id: id, title: title, parent: parent })
+    g.groups.push(Group { id: id, title: title.replace("\n", " "), parent: parent })
     g.groups.len() - 1
 }
 

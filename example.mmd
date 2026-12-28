@@ -1,0 +1,6 @@
+flowchart TD
+    A[Order] --> B{In stock?}
+    B -->|yes| C(Pick)
+    B -->|no| D[Buy]
+    D --> B
+    C --> E((Done))

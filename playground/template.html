@@ -308,7 +308,8 @@ function draw(source) {
   if (!CUSTOM_FONT.test(source) || svg.startsWith("error:")) return svg;
   const view = $("viewB");
   view.innerHTML = svg;
-  const widths = [...view.querySelectorAll("text")].map(el => `%%width ${Math.ceil(el.getComputedTextLength())} ${el.textContent}`);
+  const lines = [...view.querySelectorAll("text")].flatMap(el => el.children.length ? [...el.children] : [el]);
+  const widths = lines.map(el => `%%width ${Math.ceil(el.getComputedTextLength())} ${el.textContent}`);
   return renderBlood(source + "\n" + widths.join("\n"));
 }
 
@@ -403,6 +404,7 @@ const EXAMPLES = {
     ["Support", "flowchart TD\nA[Ticket] --> B{Urgent?}\nB -->|yes| C[On call]\nB -->|no| D[Queue]\nD --> E[Level 1]\nE --> F{Solved?}\nF -->|no| G[Level 2]\nF -->|yes| H((Close))\nC --> G\nG --> I{Solved?}\nI -->|yes| H\nI -->|no| J[Engineering]\nJ --> H\n"],
     ["Shapes and styles", "flowchart LR\n  A([Start]) --> B[/Input/] & C[[Job]]\n  B & C --> D{{Prepare}}\n  D --> E[(Database)]\n  D --> F>Alert]:::warn\n  E --> G[\\Output\\]\n  G --> H(((Done))):::ok\n  classDef warn fill:#ffd166,stroke:#b45309,stroke-width:3px\n  classDef ok fill:#14532d,stroke:#4ade80,color:#dcfce7\n"],
     ["Fonts", "%%{init: {\"themeVariables\": {\"fontFamily\": \"Georgia, serif\", \"fontSize\": \"17px\"}}}%%\nflowchart LR\n  A([Draft]) --> B[Review by the editor]:::mono\n  B -->|approved| C[Publish]:::big\n  B -->|changes| A\n  classDef mono font-family:Courier,font-size:15px\n  classDef big font-family:Impact,font-size:28px\n"],
+    ["Services", "flowchart LR\n  web-app[Web app<br/>React] -->|HTTPS<br/>JSON| api-gateway{{API gateway}}\n  api-gateway --> auth-service[Auth service<br/>sessions and tokens]\n  api-gateway --> order-service[Order service]\n  order-service --> orders-db[(Orders<br/>Postgres)]\n"],
     ["100 nodes", tree(100, "Step")], ["200 nodes", tree(200, "Step")],
   ],
   pt: [
@@ -421,6 +423,7 @@ const EXAMPLES = {
     ["Suporte", "flowchart TD\nA[Chamado] --> B{Urgente?}\nB -->|sim| C[Plantão]\nB -->|não| D[Fila]\nD --> E[Nível 1]\nE --> F{Resolveu?}\nF -->|não| G[Nível 2]\nF -->|sim| H((Fecha))\nC --> G\nG --> I{Resolveu?}\nI -->|sim| H\nI -->|não| J[Engenharia]\nJ --> H\n"],
     ["Formas e estilos", "flowchart LR\n  A([Início]) --> B[/Entrada/] & C[[Tarefa]]\n  B & C --> D{{Prepara}}\n  D --> E[(Banco)]\n  D --> F>Alerta]:::warn\n  E --> G[\\Saída\\]\n  G --> H(((Fim))):::ok\n  classDef warn fill:#ffd166,stroke:#b45309,stroke-width:3px\n  classDef ok fill:#14532d,stroke:#4ade80,color:#dcfce7\n"],
     ["Fontes", "%%{init: {\"themeVariables\": {\"fontFamily\": \"Georgia, serif\", \"fontSize\": \"17px\"}}}%%\nflowchart LR\n  A([Rascunho]) --> B[Revisão do editor]:::mono\n  B -->|aprovado| C[Publicar]:::big\n  B -->|ajustes| A\n  classDef mono font-family:Courier,font-size:15px\n  classDef big font-family:Impact,font-size:28px\n"],
+    ["Serviços", "flowchart LR\n  web-app[Aplicação web<br/>React] -->|HTTPS<br/>JSON| api-gateway{{API gateway}}\n  api-gateway --> auth-service[Autenticação<br/>sessões e tokens]\n  api-gateway --> order-service[Pedidos]\n  order-service --> orders-db[(Pedidos<br/>Postgres)]\n"],
     ["100 nós", tree(100, "Passo")], ["200 nós", tree(200, "Passo")],
   ],
 };
