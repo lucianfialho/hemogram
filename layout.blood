@@ -43,6 +43,21 @@ fn label_width(g: Graph, s: str, size: u64) -> u64 {
     if widest > 0 { widest } else { text_width(s) * size / 14 }
 }
 
+/// A label may hold several lines: the widest one sets the width.
+fn block_width(g: Graph, s: str, size: u64) -> u64 {
+    let widest: u64 = 0
+    for line in s.split("\n") { widest = std.num.max(widest, label_width(g, line.trim(), size)) }
+    widest
+}
+
+fn line_count(s: str) -> u64 {
+    let n: u64 = 1
+    for i in 0..s.len() {
+        if s.byte(i) == 10 { n += 1 }
+    }
+    n
+}
+
 fn text_width(s: str) -> u64 {
     let n: u64 = 0
     for i in 0..s.len() {
@@ -55,18 +70,19 @@ fn text_width(s: str) -> u64 {
 fn assign_sizes(mut g: Graph) {
     for i in 0..g.nodes.len() {
         let size = if g.nodes[i].size == 0 { g.size } else { g.nodes[i].size }
-        let w = std.num.max(label_width(g, g.nodes[i].label, size) + 40, 88)
-        let tall = std.num.max(44, size * 2 + 16)
+        let w = std.num.max(block_width(g, g.nodes[i].label, size) + 40, 88)
+        let more = (line_count(g.nodes[i].label) - 1) * (size + 4)
+        let tall = std.num.max(44, size * 2 + 16) + more
         let h = tall
         let shape = g.nodes[i].shape
         if shape == .Diamond {
-            w += 48
+            w += 48 + more
             h = tall + 28
         } else if shape == .Circle {
-            w -= 16
+            w = std.num.max(w - 16, tall)
             h = w
         } else if shape == .DoubleCircle {
-            w -= 8
+            w = std.num.max(w - 8, tall)
             h = w
         } else if shape == .Cylinder {
             h = tall + 12
@@ -653,7 +669,7 @@ pub fn layout(mut g: Graph) -> (u64, u64) {
             if g.edges[e].label.is_empty() || n < 2 { continue }
             let s = if g.edges[e].back { n - 1 } else { 1 }
             let r = g.nodes[g.edges[e].chain[s - 1]].rank
-            gaps[r] = std.num.max(gaps[r], label_width(g, g.edges[e].label, g.size) + 48)
+            gaps[r] = std.num.max(gaps[r], block_width(g, g.edges[e].label, g.size) + 48)
         }
     }
 

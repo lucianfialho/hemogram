@@ -4,6 +4,23 @@ fn escape(s: str) -> str {
     s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
 }
 
+/// Writes a label centred on (x, y - 5), one `tspan` a line.
+fn draw_label(mut out: str, x: u64, y: u64, label: str, size: u64, attrs: str) {
+    let n = line_count(label)
+    if n == 1 {
+        out.push("<text x=\"$x\" y=\"$y\"$attrs>${escape(label)}</text>\n")
+        return
+    }
+    let step = size + 4
+    let at = y - (n - 1) * step / 2
+    out.push("<text$attrs>")
+    for line in label.split("\n") {
+        out.push("<tspan x=\"$x\" y=\"$at\">${escape(line.trim())}</tspan>")
+        at += step
+    }
+    out.push("</text>\n")
+}
+
 /// Edges are computed on (main, cross) axes: main follows the reading direction.
 fn point(g: Graph, main: u64, cross: u64) -> str {
     if g.horizontal { "$main,$cross" } else { "$cross,$main" }
@@ -99,10 +116,10 @@ fn draw_edge(mut out: str, g: Graph, e: u64) {
     draw_tip(mut out, g, if back { end } else { start }, !back, g.edges[e].tail)
 
     if !g.edges[e].label.is_empty() {
-        let label = escape(g.edges[e].label)
-        let w = label_width(g, g.edges[e].label, g.size) + 16
-        out.push("<rect class=\"tag\" x=\"${lx - w / 2}\" y=\"${ly - g.size / 2 - 5}\" width=\"$w\" height=\"${g.size + 10}\" fill=\"#140709\"/>\n")
-        out.push("<text x=\"$lx\" y=\"${ly + 5}\">$label</text>\n")
+        let w = block_width(g, g.edges[e].label, g.size) + 16
+        let h = line_count(g.edges[e].label) * (g.size + 4) + 6
+        out.push("<rect class=\"tag\" x=\"${lx - w / 2}\" y=\"${ly - h / 2}\" width=\"$w\" height=\"$h\" fill=\"#140709\"/>\n")
+        draw_label(mut out, lx, ly + 5, g.edges[e].label, g.size, "")
     }
 }
 
@@ -157,9 +174,9 @@ fn draw_node(mut out: str, g: Graph, i: u64) {
             out.push("<path class=\"node\" d=\"M ${l + 8} $t L ${l + 8} $b M ${r - 8} $t L ${r - 8} $b\" $paint/>\n")
         }
     }
-    let label = escape(g.nodes[i].label)
     let ink = styled(g.nodes[i].ink)
-    out.push("<text x=\"$x\" y=\"$text_y\"$ink>$label</text>\n")
+    let size = if g.nodes[i].size == 0 { g.size } else { g.nodes[i].size }
+    draw_label(mut out, x, text_y, g.nodes[i].label, size, ink)
 }
 
 /// Outer subgraphs come first in the list, so inner ones are painted over them.

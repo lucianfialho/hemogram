@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="272" height="488" viewBox="0 0 272 488" font-family="sans-serif" font-size="14" text-anchor="middle" fill="#fbeaea">
+<rect class="bg" width="272" height="488" fill="#140709"/>
+<path class="edge" d="M 156,76 L 156,76 C 156,108 156,108 156,140 L 156,140" fill="none" stroke="#b5565c" stroke-width="1.5"/>
+<polygon class="head" points="156,140 151,130 161,130" fill="#e5383b"/>
+<path class="edge" d="M 156,212 L 156,212 C 156,244 76,244 76,276 L 76,276" fill="none" stroke="#b5565c" stroke-width="1.5"/>
+<polygon class="head" points="76,276 71,266 81,266" fill="#e5383b"/>
+<rect class="tag" x="96" y="232" width="40" height="24" fill="#140709"/>
+<text x="116" y="249">yes</text>
+<path class="edge" d="M 156,212 L 156,212 C 156,244 196,244 196,276 L 196,276" fill="none" stroke="#b5565c" stroke-width="1.5"/>
+<polygon class="head" points="196,276 191,266 201,266" fill="#e5383b"/>
+<rect class="tag" x="160" y="232" width="32" height="24" fill="#140709"/>
+<text x="176" y="249">no</text>
+<path class="edge" d="M 196,194 L 196,212 C 196,244 218,244 218,276 L 218,276" fill="none" stroke="#b5565c" stroke-width="1.5"/>
+<polygon class="head" points="196,194 191,204 201,204" fill="#e5383b"/>
+<path class="edge" d="M 76,320 L 76,320 C 76,352 76,352 76,384 L 76,384" fill="none" stroke="#b5565c" stroke-width="1.5"/>
+<polygon class="head" points="76,384 71,374 81,374" fill="#e5383b"/>
+<rect class="node" x="112" y="32" width="88" height="44" rx="3" fill="#3a0c11" stroke="#e5383b" stroke-width="1.5"/>
+<text x="156" y="59">Order</text>
+<polygon class="node" points="156,140 236,176 156,212 76,176" fill="#3a0c11" stroke="#e5383b" stroke-width="1.5"/>
+<text x="156" y="181">In stock?</text>
+<rect class="node" x="32" y="276" width="88" height="44" rx="10" fill="#3a0c11" stroke="#e5383b" stroke-width="1.5"/>
+<text x="76" y="303">Pick</text>
+<rect class="node" x="152" y="276" width="88" height="44" rx="3" fill="#3a0c11" stroke="#e5383b" stroke-width="1.5"/>
+<text x="196" y="303">Buy</text>
+<circle class="node" cx="76" cy="420" r="36" fill="#3a0c11" stroke="#e5383b" stroke-width="1.5"/>
+<text x="76" y="425">Done</text>
+</svg>
