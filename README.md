@@ -61,6 +61,19 @@ Styles accept `fill`, `stroke`, `stroke-width`, `stroke-dasharray` and `color`. 
 `BT` and `RL`, markdown in labels, and every other diagram type. Long text is not wrapped. The command line
 estimates text width, so an unusual font may not fit (the playground measures it). Large graphs get wavy long edges.
 
+## Roadmap
+
+In the order planned. No dates.
+
+- [ ] Wrap long labels
+- [ ] `BT` and `RL` directions
+- [ ] Links to and from a subgraph
+- [ ] `direction` inside a subgraph
+- [ ] Markdown in labels and the `@{ shape: ... }` syntax
+- [ ] Shorter, straighter edges in large graphs
+
+Other diagram types are not planned for now.
+
 ## About the numbers
 
 In the video, a 200-node chart takes about 7 ms in hemogram and about 570 ms in Mermaid 12.4.1: the median of
