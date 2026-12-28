@@ -154,3 +154,17 @@ test "refuses a link to a subgraph and an unclosed one" {
     assert (try parse("graph TD\n subgraph s\n A\n end\n B-->s")).is_err()
     assert (try parse("graph TD\n subgraph s\n A")).is_err()
 }
+
+test "a cycle turns the edge back to an earlier node, not the tree edge" {
+    let g = parse("graph TD\n A-->B\n A-->C\n B-->D\n D-->C\n C-->B")?
+    layout(mut g)
+    assert g.edges[4].back
+    assert !g.edges[1].back
+}
+
+test "an edge to an earlier node with no cycle still points down" {
+    let g = parse("graph TD\n C-->D\n A-->C")?
+    layout(mut g)
+    assert !g.edges[1].back
+    assert g.nodes[0].rank == 1
+}
