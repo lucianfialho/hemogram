@@ -169,7 +169,7 @@ const $ = id => document.getElementById(id);
 const STRINGS = {
   en: {
     about: "Mermaid syntax, not affiliated with Mermaid. Time runs from text to SVG on screen; effects are not counted.",
-    examples: "Example", source: "Diagram source", zoom: "Pinch or ⌘ + scroll to zoom, drag to move, double-click to reset", material: "Material",
+    examples: "Example", source: "Diagram source", zoom: "Pinch or ⌘ + scroll to zoom, drag to move, double-click to see it all", material: "Material",
     prev: "Previous example", next: "Next example", pause: "pause", resume: "resume",
     code: "edit code", compare: "compare with Mermaid", bench: "run 20 times",
     memory: "out of memory", internal: "internal failure: ", line: n => `error: unsupported syntax on line ${n}`,
@@ -181,7 +181,7 @@ const STRINGS = {
   },
   pt: {
     about: "Sintaxe Mermaid, sem vínculo com o Mermaid. O tempo vai do texto ao SVG na tela; os efeitos não contam.",
-    examples: "Exemplo", source: "Fonte do diagrama", zoom: "Pinça ou ⌘ + rolagem para ampliar, arraste para mover, duplo clique para voltar", material: "Material",
+    examples: "Exemplo", source: "Fonte do diagrama", zoom: "Pinça ou ⌘ + rolagem para ampliar, arraste para mover, duplo clique para ver tudo", material: "Material",
     prev: "Exemplo anterior", next: "Próximo exemplo", pause: "pausar", resume: "continuar",
     code: "editar código", compare: "comparar com Mermaid", bench: "medir 20 vezes",
     memory: "sem memória", internal: "falha interna: ", line: n => `erro: sintaxe não suportada na linha ${n}`,
@@ -287,17 +287,26 @@ function explore(view) {
   });
   view.addEventListener("dblclick", () => {
     const svg = view.querySelector("svg");
-    if (svg) { svg.style.width = svg.style.maxWidth = ""; enlarge(view); }
+    if (svg) { svg.style.width = svg.style.maxWidth = ""; enlarge(view, true); }
   });
 }
 
-// Small drawings grow to use the space. Both sides get the same treatment.
-function enlarge(view) {
+// Small drawings grow to use the space. Ones too wide to read when fitted open
+// at a readable size on their first box instead, unless the two sides are being compared.
+const READABLE = .6;
+function enlarge(view, all) {
   const svg = view.querySelector("svg");
   const box = svg?.viewBox.baseVal;
   if (!box || !box.width) return;
   const scale = Math.min((view.clientWidth - 48) / box.width, (view.clientHeight - 48) / box.height, 1.9);
   if (scale > 1) { svg.style.width = box.width * scale + "px"; svg.style.maxWidth = "100%"; }
+  else if (!all && !comparing() && (view.clientWidth - 48) / box.width < READABLE) {
+    svg.style.width = box.width * READABLE + "px";
+    svg.style.maxWidth = "none";
+    view.scrollLeft = view.scrollTop = 0;
+    const first = svg.querySelector(".node")?.getBoundingClientRect();
+    if (first) view.scrollLeft = first.left + first.width / 2 - view.getBoundingClientRect().left - view.clientWidth / 2;
+  }
 }
 
 // With its own fonts a chart is drawn twice: the labels are measured as they really
