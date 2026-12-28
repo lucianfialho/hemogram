@@ -4,9 +4,9 @@
 
 **Mermaid-syntax flowcharts, drawn by [Blood](https://github.com/anomalyco/blood).**
 
-<a href="docs/demo.mp4"><img src="docs/demo.gif" alt="hemogram playground: a chart redrawn while typing, then timed side by side with Mermaid" width="960"></a>
+<a href="docs/demo.mp4"><img src="docs/demo.gif" alt="hemogram: flowchart text turning into a diagram, and a 200-node chart timed against Mermaid" width="960"></a>
 
-[Watch the video](docs/demo.mp4) · [Quick start](#quick-start) · [What it supports](#what-it-supports) · [About the numbers](#about-the-numbers)
+[Watch with sound](docs/demo.mp4) · [Quick start](#quick-start) · [What it supports](#what-it-supports) · [About the numbers](#about-the-numbers)
 
 </div>
 
@@ -29,8 +29,8 @@ Building it also needs `wasm-ld` (the one in a stable Rust toolchain works), `np
 ./playground/build.sh   # writes playground/index.html
 ```
 
-It has 18 examples, a live editor, zoom and drag, and English and Portuguese. The soft diagram style in the video
-belongs to the playground. The command line tool writes a dark red theme.
+It has 18 examples, a live editor, zoom and drag, and English and Portuguese. It draws a soft light style,
+while the command line tool writes a dark red theme.
 
 ## A chart
 
@@ -77,7 +77,7 @@ blood test
 ```
 
 The video was cut and captioned with [Bloodshot](https://github.com/anomalyco/bloodshot), a film studio also
-written in Blood, from screen recordings of the playground.
+written in Blood. Its diagrams are hemogram output, recoloured for the film.
 
 ## License
 
