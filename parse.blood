@@ -1,0 +1,515 @@
+namespace hemogram
+
+@derive(Copy, Eq) pub enum Shape { Rect, Round, Diamond, Circle, DoubleCircle, Stadium, Cylinder, Subroutine, Hexagon, Flag, Lean, LeanBack, Trapezoid, TrapezoidUp, Dummy }
+
+pub struct Node { id: str, label: str, shape: Shape, rank: u64 = 0, x: u64 = 0, y: u64 = 0, w: u64 = 0, h: u64 = 0, lo: u64 = 0, hi: u64 = 0, group: u64 = 1000000000, style: str = "", ink: str = "", size: u64 = 0 }
+
+@derive(Copy, Eq) pub enum Stroke { Solid, Dotted, Thick }
+
+@derive(Copy, Eq) pub enum Tip { None, Arrow, Circle, Cross }
+
+pub struct Edge { from: u64, to: u64, label: str, stroke: Stroke, tip: Tip, tail: Tip, back: bool = false, chain: Vec<u64> }
+
+/// A subgraph. `parent` is NONE at the top level; the box is filled in by the layout.
+pub struct Group { id: str, title: str, parent: u64, x0: u64 = 0, y0: u64 = 0, x1: u64 = 0, y1: u64 = 0, style: str = "", ink: str = "" }
+
+/// `classDef name css`.
+pub struct Class { name: str, css: str }
+
+/// A class or a style given to an id, by `class`, `:::` or `style`.
+pub struct Mark { id: str, kind: str, css: str }
+
+pub const NONE: u64 = 1000000000
+
+pub struct Graph { horizontal: bool, nodes: Vec<Node>, edges: Vec<Edge>, groups: Vec<Group>, classes: Vec<Class>, marks: Vec<Mark>, font: str, size: u64, widths: Vec<Width> }
+
+/// A label measured by whoever draws the SVG, from a `%%width 87 Some label` line.
+pub struct Width { label: str, px: u64 }
+
+pub enum ParseError { Bad { line: u64 } }
+
+fn skip_spaces(s: str, i: u64) -> u64 {
+    let j = i
+    while j < s.len() && (s.byte(j) == 32 || s.byte(j) == 9) { j += 1 }
+    j
+}
+
+fn is_id_byte(b: u8) -> bool {
+    (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95 || b >= 128
+}
+
+fn unquote(s: str) -> str {
+    let t = s.trim()
+    if t.len() >= 2 && t.starts_with("\"") && t.ends_with("\"") { t[1..t.len() - 1].clone() } else { t }
+}
+
+fn Graph.upsert(mut g: Graph, id: str, label: str, shape: Shape, explicit: bool) -> u64 {
+    for i in 0..g.nodes.len() {
+        if g.nodes[i].id == id {
+            if explicit {
+                g.nodes[i].label = label.clone()
+                g.nodes[i].shape = shape
+            }
+            return i
+        }
+    }
+    g.nodes.push(Node { id: id.clone(), label: label.clone(), shape: shape })
+    g.nodes.len() - 1
+}
+
+/// Reads one node at `start` and returns (node index, position after it).
+fn read_node(mut g: Graph, s: str, start: u64, line: u64) -> (u64, u64) fails { ParseError } {
+    let i = skip_spaces(s, start)
+    let j = i
+    while j < s.len() && is_id_byte(s.byte(j)) { j += 1 }
+    if j == i { fail .Bad { line: line } }
+    let id: str = s[i..j].clone()
+
+    let tail: str = s[j..s.len()].clone()
+    let open: u64 = 0
+    let close: str = ""
+    let other: str = ""          // a second closing form, for the slanted shapes
+    let shape = Shape.Rect
+    if tail.starts_with("(((") {
+        open = 3
+        close = ")))"
+        shape = .DoubleCircle
+    } else if tail.starts_with("((") {
+        open = 2
+        close = "))"
+        shape = .Circle
+    } else if tail.starts_with("([") {
+        open = 2
+        close = "])"
+        shape = .Stadium
+    } else if tail.starts_with("[(") {
+        open = 2
+        close = ")]"
+        shape = .Cylinder
+    } else if tail.starts_with("[[") {
+        open = 2
+        close = "]]"
+        shape = .Subroutine
+    } else if tail.starts_with("{{") {
+        open = 2
+        close = "}}"
+        shape = .Hexagon
+    } else if tail.starts_with("[/") {
+        open = 2
+        close = "/]"
+        other = "\\]"
+        shape = .Lean
+    } else if tail.starts_with("[\\") {
+        open = 2
+        close = "\\]"
+        other = "/]"
+        shape = .LeanBack
+    } else if tail.starts_with("[") {
+        open = 1
+        close = "]"
+    } else if tail.starts_with("(") {
+        open = 1
+        close = ")"
+        shape = .Round
+    } else if tail.starts_with("{") {
+        open = 1
+        close = "}"
+        shape = .Diamond
+    } else if tail.starts_with(">") {
+        open = 1
+        close = "]"
+        shape = .Flag
+    }
+
+    let n: u64 = 0
+    let after = j
+    if open == 0 {
+        n = g.upsert(id, id, shape, false)
+    } else {
+        // A quoted label may hold the closing bracket, so look past the quotes first.
+        let from = j + open
+        if s[from..s.len()].starts_with("\"") { from = (s.find_from("\"", from + 1) ?? s.len()) }
+        if from >= s.len() { fail .Bad { line: line } }
+        let end = s.find_from(close, from) ?? s.len()
+        let size = close.len()
+        if !other.is_empty() {
+            let alt = s.find_from(other, from) ?? s.len()
+            if alt < end {
+                end = alt
+                shape = if shape == .Lean { .Trapezoid } else { .TrapezoidUp }
+            }
+        }
+        if end == s.len() { fail .Bad { line: line } }
+        let label = unquote(s[j + open..end].clone())
+        n = g.upsert(id, label, shape, true)
+        after = end + size
+    }
+    if s[after..s.len()].starts_with(":::") {
+        let k = after + 3
+        let m = k
+        while m < s.len() && (is_id_byte(s.byte(m)) || s.byte(m) == 45) { m += 1 }
+        g.marks.push(Mark { id: id.clone(), kind: s[k..m].clone(), css: "" })
+        after = m
+    }
+    (n, after)
+}
+
+/// Reads `A & B & C`: the nodes on one side of a link.
+fn read_nodes(mut g: Graph, s: str, start: u64, group: u64, line: u64) -> (Vec<u64>, u64) fails { ParseError } {
+    let list = Vec.new<u64>()
+    let k = start
+    while true {
+        let node = read_node(mut g, s, k, line)?
+        g.adopt(node.0, group)
+        list.push(node.0)
+        k = skip_spaces(s, node.1)
+        if !s[k..s.len()].starts_with("&") { break }
+        k += 1
+    }
+    (move list, k)
+}
+
+struct Link { stroke: Stroke, tip: Tip, tail: Tip, label: str, end: u64 }
+
+fn tip_at(s: str, k: u64) -> Tip {
+    if k >= s.len() { return .None }
+    let b = s.byte(k)
+    if b == 62 { .Arrow } else if b == 111 { .Circle } else if b == 120 { .Cross } else { .None }
+}
+
+/// Reads a link: `-->`, `---`, `==>`, `-.->`, `--o`, `--x`, `<-->`, longer forms,
+/// and the ones with text inside (`-- yes -->`, `-. no .->`).
+fn read_link(s: str, start: u64, line: u64) -> Link fails { ParseError } {
+    let i = start
+    let tail = Tip.None
+    if s[i..s.len()].starts_with("<") {
+        tail = .Arrow
+        i += 1
+    }
+    let stroke = Stroke.Solid
+    let label: str = ""
+    let k = i + 2
+    let rest: str = s[i..s.len()].clone()
+    if rest.starts_with("-.") {
+        stroke = .Dotted
+        while k < s.len() && s.byte(k) == 46 { k += 1 }
+        if k < s.len() && s.byte(k) == 45 {
+            k += 1
+        } else {
+            let end = s.find_from(".-", k) ?? s.len()
+            if end == s.len() { fail .Bad { line: line } }
+            label = unquote(s[k..end].clone())
+            k = end + 2
+        }
+    } else if rest.starts_with("--") || rest.starts_with("==") {
+        let mark: u8 = s.byte(i)
+        if mark == 61 { stroke = .Thick }
+        let close: str = if mark == 61 { "==" } else { "--" }
+        while k < s.len() && s.byte(k) == mark { k += 1 }
+        if tip_at(s, k) == .None && k == i + 2 {
+            let end = s.find_from(close, k) ?? s.len()
+            if end == s.len() { fail .Bad { line: line } }
+            label = unquote(s[k..end].clone())
+            k = end + 2
+            while k < s.len() && s.byte(k) == mark { k += 1 }
+        }
+    } else {
+        fail .Bad { line: line }
+    }
+    let tip = tip_at(s, k)
+    if tip != .None { k += 1 }
+    k = skip_spaces(s, k)
+    if s[k..s.len()].starts_with("|") {
+        let end = s.find_from("|", k + 1) ?? s.len()
+        if end == s.len() { fail .Bad { line: line } }
+        label = unquote(s[k + 1..end].clone())
+        k = end + 1
+    }
+    Link { stroke: stroke, tip: tip, tail: tail, label: label, end: k }
+}
+
+/// A node belongs to the innermost subgraph that mentions it, as in Mermaid. Between
+/// subgraphs that do not contain each other, the first one keeps it.
+fn Graph.adopt(mut g: Graph, i: u64, group: u64) {
+    let held = g.nodes[i].group
+    let c = group
+    while c != NONE && c != held { c = g.groups[c].parent }
+    // True when the node has no group yet, or `group` is inside the one it has.
+    if c == held { g.nodes[i].group = group }
+}
+
+/// Reads a statement such as `A[x] -->|yes| B & C --> D`.
+fn read_statement(mut g: Graph, s: str, group: u64, line: u64) fails { ParseError } {
+    let first = read_nodes(mut g, s, 0, group, line)?
+    let from = Vec.new<u64>()
+    for n in 0..first.0.len() { from.push(first.0[n]) }
+    let i = first.1
+    while i < s.len() {
+        let link = read_link(s, i, line)?
+        let next = read_nodes(mut g, s, link.end, group, line)?
+        for a in 0..from.len() {
+            for b in 0..next.0.len() {
+                g.edges.push(Edge {
+                    from: from[a], to: next.0[b], label: link.label.clone(),
+                    stroke: link.stroke, tip: link.tip, tail: link.tail, chain: Vec.new<u64>()
+                })
+            }
+        }
+        from.truncate(0)
+        for n in 0..next.0.len() { from.push(next.0[n]) }
+        i = next.1
+    }
+}
+
+/// `subgraph id [Title]` or `subgraph Some title`.
+fn read_group(mut g: Graph, rest: str, parent: u64) -> u64 {
+    let id: str = unquote(rest)
+    let title: str = id.clone()
+    if rest.ends_with("]") {
+        let at = rest.find("[") ?? rest.len()
+        if at < rest.len() {
+            id = rest[0..at].trim()
+            title = unquote(rest[at + 1..rest.len() - 1].clone())
+        }
+    }
+    g.groups.push(Group { id: id, title: title, parent: parent })
+    g.groups.len() - 1
+}
+
+/// Splits `name rest` at the first space.
+fn head_tail(s: str) -> (str, str) {
+    let at = s.find(" ") ?? s.len()
+    if at == s.len() { return (s.clone(), "") }
+    (s[0..at].clone(), s[at + 1..s.len()].trim())
+}
+
+/// `classDef a,b css`, `class A,B name`, `style A css`; `click` and `linkStyle` are ignored.
+/// Returns false when the statement is none of these.
+fn read_styling(mut g: Graph, s: str) -> bool {
+    let words = head_tail(s)
+    if words.0 == "click" || words.0 == "linkStyle" { return true }
+    if words.0 != "classDef" && words.0 != "class" && words.0 != "style" { return false }
+    let parts = head_tail(words.1)
+    for raw in parts.0.split(",") {
+        let id = raw.trim()
+        if words.0 == "classDef" {
+            g.classes.push(Class { name: id.clone(), css: parts.1.clone() })
+        } else if words.0 == "class" {
+            g.marks.push(Mark { id: id.clone(), kind: parts.1.clone(), css: "" })
+        } else {
+            g.marks.push(Mark { id: id.clone(), kind: "", css: parts.1.clone() })
+        }
+    }
+    true
+}
+
+/// Only plain colours, numbers and keywords reach the SVG: nothing that could open a tag or a URL.
+fn safe_value(v: str) -> bool {
+    for i in 0..v.len() {
+        let b = v.byte(i)
+        let fine = (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122)
+            || b == 35 || b == 46 || b == 37 || b == 45 || b == 32
+        if !fine { return false }
+    }
+    !v.is_empty()
+}
+
+fn hex(b: u8) -> u64 {
+    if b >= 48 && b <= 57 { (b - 48).to_u64() }
+    else if b >= 97 && b <= 102 { (b - 87).to_u64() }
+    else if b >= 65 && b <= 70 { (b - 55).to_u64() }
+    else { 0 }
+}
+
+/// Whether a `#rgb` or `#rrggbb` fill is light enough to need dark text.
+fn is_light(c: str) -> bool {
+    if !c.starts_with("#") || (c.len() != 4 && c.len() != 7) { return false }
+    let step: u64 = if c.len() == 4 { 1 } else { 2 }
+    let r = hex(c.byte(1)) * 17
+    let gr = hex(c.byte(1 + step)) * 17
+    let b = hex(c.byte(1 + step * 2)) * 17
+    r * 3 + gr * 6 + b >= 1400
+}
+
+/// Turns Mermaid's `fill:#f9f,stroke-width:4px` into (shape style, text style). Later wins.
+fn styles(css: str) -> (str, str) {
+    let shape: str = ""
+    let colour: str = ""
+    let fill: str = ""
+    let text: str = ""
+    for piece in css.split(",") {
+        let at = piece.find(":") ?? piece.len()
+        if at == piece.len() { continue }
+        let name: str = piece[0..at].trim()
+        let value: str = piece[at + 1..piece.len()].trim()
+        if !safe_value(value) { continue }
+        if name == "color" {
+            colour = value.clone()
+        } else if name == "font-family" || name == "font-size" || name == "font-weight" || name == "font-style" {
+            text.push("$name:$value;")
+        } else if name == "fill" || name == "stroke" || name == "stroke-width" || name == "stroke-dasharray" {
+            shape.push("$name:$value;")
+            if name == "fill" { fill = value.clone() }
+        }
+    }
+    if colour.is_empty() && is_light(fill) { colour = "#161616" }
+    if !colour.is_empty() { text.push("fill:$colour;stroke:none;") }
+    (shape, text)
+}
+
+/// The first run of digits in `s`, or 0.
+fn number(s: str) -> u64 {
+    let n: u64 = 0
+    let i: u64 = 0
+    while i < s.len() && (s.byte(i) < 48 || s.byte(i) > 57) { i += 1 }
+    while i < s.len() && s.byte(i) >= 48 && s.byte(i) <= 57 && n < 1000 {
+        n = n * 10 + (s.byte(i) - 48).to_u64()
+        i += 1
+    }
+    n
+}
+
+/// Keeps a font size readable: a chart can ask for anything.
+fn clamp_size(n: u64) -> u64 {
+    if n == 0 { 0 } else { std.num.min(std.num.max(n, 8), 48) }
+}
+
+fn font_size(css: str) -> u64 {
+    let size: u64 = 0
+    for piece in css.split(",") {
+        let part = piece.trim()
+        if part.starts_with("font-size:") { size = clamp_size(number(part[10..part.len()].clone())) }
+    }
+    size
+}
+
+/// The value after `key:` inside an init directive, without its quotes.
+fn setting(s: str, key: str) -> str {
+    let at = s.find(key) ?? s.len()
+    if at == s.len() { return "" }
+    let i = at + key.len()
+    while i < s.len() && s.byte(i) != 58 { i += 1 }
+    i = skip_spaces(s, i + 1)
+    if i >= s.len() { return "" }
+    let quote = s.byte(i)
+    if quote == 34 || quote == 39 {
+        let close: str = if quote == 34 { "\"" } else { "'" }
+        let end = s.find_from(close, i + 1) ?? s.len()
+        return s[i + 1..end].clone()
+    }
+    let j = i
+    while j < s.len() && s.byte(j) != 44 && s.byte(j) != 125 { j += 1 }
+    s[i..j].clone()
+}
+
+/// Font names, commas and spaces only, so nothing else can enter the SVG.
+fn safe_family(v: str) -> str {
+    let name = v.replace("'", "")
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        let fine = (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 45 || b == 32 || b == 44
+        if !fine { return "" }
+    }
+    name.trim()
+}
+
+/// `%%{init: ...}%%` and `%%width`. Other comments are skipped.
+fn read_comment(mut g: Graph, s: str) {
+    if s.starts_with("%%{") {
+        let family = safe_family(setting(s, "fontFamily"))
+        if !family.is_empty() { g.font = family.clone() }
+        let size = clamp_size(number(setting(s, "fontSize")))
+        if size > 0 { g.size = size }
+    } else if s.starts_with("%%width ") {
+        let parts = head_tail(s[8..s.len()].clone())
+        g.widths.push(Width { label: parts.1.clone(), px: std.num.min(number(parts.0), 4000) })
+    }
+}
+
+/// The css that applies to one id: the default class, then its classes, then its own style.
+fn css_for(g: Graph, id: str, node: bool) -> str {
+    let css: str = ""
+    if node {
+        for c in 0..g.classes.len() {
+            if g.classes[c].name == "default" { css.push(g.classes[c].css) ; css.push(",") }
+        }
+    }
+    for m in 0..g.marks.len() {
+        if g.marks[m].id != id || g.marks[m].kind.is_empty() { continue }
+        for c in 0..g.classes.len() {
+            if g.classes[c].name == g.marks[m].kind { css.push(g.classes[c].css) ; css.push(",") }
+        }
+    }
+    for m in 0..g.marks.len() {
+        if g.marks[m].id == id && !g.marks[m].css.is_empty() { css.push(g.marks[m].css) ; css.push(",") }
+    }
+    css
+}
+
+/// Runs once the whole chart is read, so a class may be used before it is defined.
+fn Graph.dress(mut g: Graph) {
+    for i in 0..g.nodes.len() {
+        let id: str = g.nodes[i].id.clone()
+        let found = styles(css_for(g, id, true))
+        g.nodes[i].style = found.0.clone()
+        g.nodes[i].ink = found.1.clone()
+        g.nodes[i].size = font_size(css_for(g, id, true))
+    }
+    for c in 0..g.groups.len() {
+        let id: str = g.groups[c].id.clone()
+        let found = styles(css_for(g, id, false))
+        g.groups[c].style = found.0.clone()
+        g.groups[c].ink = found.1.clone()
+    }
+}
+
+pub fn parse(text: str) -> Graph fails { ParseError } {
+    let g = Graph { horizontal: false, nodes: Vec.new<Node>(), edges: Vec.new<Edge>(), groups: Vec.new<Group>(), classes: Vec.new<Class>(), marks: Vec.new<Mark>(), font: "", size: 14, widths: Vec.new<Width>() }
+    let header = false
+    let line: u64 = 0
+    let open = Vec.new<u64>()
+    for raw in text.lines() {
+        line += 1
+        // Comments are read whole: a label in them may contain `;`.
+        if raw.trim().starts_with("%%") {
+            read_comment(mut g, raw.trim())
+            continue
+        }
+        for part in raw.split(";") {
+            let s = part.trim()
+            if s.is_empty() || s.starts_with("%%") { continue }
+            if !header {
+                if !s.starts_with("graph ") && !s.starts_with("flowchart ") { fail .Bad { line: line } }
+                if s.ends_with(" LR") {
+                    g.horizontal = true
+                } else if !s.ends_with(" TD") && !s.ends_with(" TB") {
+                    fail .Bad { line: line }
+                }
+                header = true
+                continue
+            }
+            let current = if open.len() == 0 { NONE } else { open[open.len() - 1] }
+            if s.starts_with("subgraph ") {
+                let rest: str = s[9..s.len()].trim()
+                open.push(read_group(mut g, rest, current))
+            } else if s == "end" {
+                if open.len() == 0 { fail .Bad { line: line } }
+                open.truncate(open.len() - 1)
+            } else if s.starts_with("direction ") && open.len() > 0 {
+                // A subgraph follows the direction of the whole chart.
+                continue
+            } else if !read_styling(mut g, s) {
+                read_statement(mut g, s, current, line)?
+            }
+        }
+    }
+    if !header || open.len() > 0 { fail .Bad { line: line } }
+    // Links to a subgraph itself are not supported: say so rather than draw a stray box.
+    for i in 0..g.nodes.len() {
+        for c in 0..g.groups.len() {
+            if g.nodes[i].id == g.groups[c].id { fail .Bad { line: line } }
+        }
+    }
+    g.dress()
+    g
+}

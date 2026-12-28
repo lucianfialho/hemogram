@@ -1,0 +1,141 @@
+namespace hemogram
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    let args = std.os.args()
+    let text: str = if args.len() > 0 {
+        std.sys.Fs.read_text(args[0])?
+    } else {
+        std.sys.Stdio.read_all_bytes(std.u64.MAX)?.to_str()?
+    }
+    match try render(text) {
+        .Ok(svg) => {
+            std.sys.Stdio.write_out(svg)?
+            0
+        },
+        .Err(.Bad { line }) => {
+            std.sys.Stdio.eprintln("syntax not supported at line $line")
+            1
+        },
+    }
+}
+
+test "three boxes and two arrows" {
+    let g = parse("graph TD; A-->B; A-->C")?
+    assert g.nodes.len() == 3
+    assert g.edges.len() == 2
+}
+
+test "labels, shapes and ranks" {
+    let g = parse("flowchart LR\n A[Start] -->|yes| B{Ok?} --> C((End))")?
+    layout(mut g)
+    assert g.horizontal
+    assert g.edges[0].label == "yes"
+    assert g.nodes[1].shape == .Diamond
+    assert g.nodes[2].rank == 2
+}
+
+test "cycle ends and is marked" {
+    let g = parse("graph TD\n A-->B\n B-->A")?
+    layout(mut g)
+    assert g.edges[1].back
+    assert g.nodes[1].rank == 1
+}
+
+test "escapes markup in labels" {
+    let svg = render("graph TD; A[a<b]")?
+    assert svg.contains("a&lt;b")
+}
+
+test "rejects what it does not support" {
+    assert (try parse("sequenceDiagram")).is_err()
+    assert (try parse("graph TD; A~~~B")).is_err()
+}
+
+test "an edge that skips ranks gets a lane" {
+    let g = parse("graph TD; A-->B-->C; A-->C")?
+    layout(mut g)
+    assert g.edges[2].chain.len() == 3
+    assert g.nodes.len() == 4
+}
+
+test "every link style" {
+    let g = parse("graph TD; A-->B; A---C; A==>D; A-.->E; A--oF; A--xG; A<-->H; A -- yes --> I; A -. no .-> J; A---->K")?
+    assert g.edges.len() == 10
+    assert g.edges[2].stroke == .Thick
+    assert g.edges[3].stroke == .Dotted
+    assert g.edges[4].tip == .Circle
+    assert g.edges[6].tail == .Arrow
+    assert g.edges[7].label == "yes"
+    assert g.edges[8].label == "no"
+    assert g.edges[8].tip == .Arrow
+}
+
+test "subgraphs hold their nodes and keep others out" {
+    let g = parse("graph TD\n X-->A\n subgraph one [Primeiro]\n  A-->B\n  subgraph two\n   B-->C\n  end\n end\n X-->D-->E")?
+    layout(mut g)
+    assert g.groups.len() == 2
+    assert g.groups[0].title == "Primeiro"
+    assert g.groups[1].parent == 0
+    for i in 0..g.nodes.len() {
+        if g.nodes[i].shape == .Dummy { continue }
+        for c in 0..2 {
+            let within = g.nodes[i].x > g.groups[c].x0 && g.nodes[i].x < g.groups[c].x1
+                && g.nodes[i].y > g.groups[c].y0 && g.nodes[i].y < g.groups[c].y1
+            assert within == inside(g, g.nodes[i].group, c)
+        }
+    }
+}
+
+test "a node goes to the innermost subgraph that mentions it" {
+    let g = parse("graph TD\n subgraph a\n  X-->P\n  subgraph b\n   P-->Q\n  end\n end\n subgraph c\n  Q-->R\n end")?
+    assert g.nodes[0].group == 0
+    assert g.nodes[1].group == 1
+    assert g.nodes[2].group == 1
+    assert g.nodes[3].group == 2
+}
+
+test "reads every node shape" {
+    let g = parse("graph TD\n a[x]-->b(x)-->c{x}-->d((x))-->e(((x)))-->f([x])\n h[(x)]-->i[[x]]-->j{{x}}-->k>x]-->l[/x/]-->m[\\x\\]-->n[/x\\]-->o[\\x/]")?
+    let want = [Shape.Rect, .Round, .Diamond, .Circle, .DoubleCircle, .Stadium, .Cylinder, .Subroutine, .Hexagon, .Flag, .Lean, .LeanBack, .Trapezoid, .TrapezoidUp]
+    assert g.nodes.len() == 14
+    for i in 0..14 {
+        assert g.nodes[i].shape == want[i]
+        assert g.nodes[i].label == "x"
+    }
+}
+
+test "links every node on one side of & to every node on the other" {
+    let g = parse("graph TD\n A & B --> C & D --> E")?
+    assert g.nodes.len() == 5
+    assert g.edges.len() == 6
+}
+
+test "applies classDef, class, ::: and style, and drops unsafe values" {
+    let g = parse("graph TD\n A:::hot --> B\n class B hot\n classDef hot fill:#f00,color:#fff\n style B fill:#ffffff,stroke:url(//x)\n click A callback")?
+    assert g.nodes.len() == 2
+    assert g.nodes[0].style == "fill:#f00;"
+    assert g.nodes[0].ink == "fill:#fff;stroke:none;"
+    assert g.nodes[1].style == "fill:#f00;fill:#ffffff;"
+}
+
+test "takes fonts from init and classDef, and measured widths" {
+    let g = parse("%%{init: {'themeVariables': {'fontFamily': 'Georgia, serif', 'fontSize': '20px'}}}%%\ngraph TD\n A:::big --> B\n classDef big font-family:Courier,font-size:30px\n%%width 300 B")?
+    assert g.font == "Georgia, serif"
+    assert g.size == 20
+    assert g.nodes[0].size == 30
+    assert g.nodes[0].ink == "font-family:Courier;font-size:30px;"
+    layout(mut g)
+    assert g.nodes[0].h == 76
+    assert g.nodes[1].w == 340
+}
+
+test "leaves room for a label between two columns" {
+    let g = parse("graph LR\n A -->|a label much longer than the usual gap| B")?
+    layout(mut g)
+    assert g.nodes[1].lo - g.nodes[0].hi > label_width(g, g.edges[0].label, 14)
+}
+
+test "refuses a link to a subgraph and an unclosed one" {
+    assert (try parse("graph TD\n subgraph s\n A\n end\n B-->s")).is_err()
+    assert (try parse("graph TD\n subgraph s\n A")).is_err()
+}

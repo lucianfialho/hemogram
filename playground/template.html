@@ -1,0 +1,492 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hemogram</title>
+<style>
+  :root { --bg:#090909; --panel:#0c0c0c; --line:#262626; --ink:#f1efee; --mute:#9a9594; --red:#ef4a5a; --a:#ef4a5a; --b:#7a0c17; --c:#ffd0d4 }
+  * { box-sizing: border-box }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 13px/1.5 ui-monospace, "SF Mono", Menlo, monospace }
+  .app { display: grid; grid-template-columns: 232px minmax(0, 1fr); height: 100vh; height: 100dvh }
+  aside { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--line); background: var(--panel) }
+  .brand { display: flex; align-items: center; gap: 10px; padding: 18px 16px; border-bottom: 1px solid var(--line) }
+  .brand svg { width: 18px; height: 25px; fill: var(--red); flex: none }
+  h1 { font: 800 22px/1 system-ui, sans-serif; letter-spacing: -.02em; margin: 0 }
+  .brand small, aside > p { color: var(--mute); font-size: 11px }
+  aside > p { margin: 0; padding: 12px 16px; border-top: 1px solid var(--line) }
+  .work { display: flex; flex-direction: column; min-width: 0; min-height: 0 }
+  header { display: flex; align-items: flex-end; justify-content: space-between; gap: 20px; flex-wrap: wrap; padding: 14px 20px; border-bottom: 1px solid var(--line) }
+  #name { display: block; font: 700 18px system-ui, sans-serif }
+  #fig { color: var(--mute); font-size: 11px }
+  .times { display: flex; gap: 28px; align-items: center }
+  .times small { display: block; color: var(--mute); font-size: 11px; text-transform: uppercase; letter-spacing: .1em }
+  .times b { font-size: 30px; line-height: 1.15; font-variant-numeric: tabular-nums; white-space: nowrap }
+  #timeB { color: var(--red) }
+  button { font: inherit; min-height: 36px; padding: 6px 12px; background: #111; color: var(--mute); border: 1px solid var(--line); cursor: pointer }
+  button:hover { color: var(--ink); border-color: #555 }
+  button:focus-visible, textarea:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px }
+  button:disabled { opacity: .5 }
+  #examples { flex: 1; overflow: auto; padding: 8px 0; min-height: 0 }
+  #examples button { display: block; width: 100%; text-align: left; border: 0; background: none }
+  .toolbar { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding: 10px 20px; border-top: 1px solid var(--line) }
+  .toolbar > div { display: flex; gap: 6px; flex-wrap: wrap }
+  #materials button { background: none; border-color: transparent; padding: 6px 8px }
+  #materials button::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 7px; border-radius: 50%; background: var(--chip) }
+  #materials button[aria-pressed=true] { color: var(--ink); border-color: var(--red) }
+  #examples button[aria-pressed=true], .toggle[aria-pressed=true] { background: var(--red); border-color: var(--red); color: #140306; font-weight: 700 }
+  #stage { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); grid-auto-rows: minmax(0, 1fr); gap: 1px; background: var(--line) }
+  #stage.code { grid-template-columns: minmax(240px, 1fr) 3fr }
+  #stage.compare { grid-template-columns: 1fr 1fr }
+  #stage.code.compare { grid-template-columns: 1fr 2fr 2fr }
+  /* Wide diagrams are unreadable in half a column: one above the other. */
+  #stage.compare.wide { grid-template-columns: minmax(0, 1fr) }
+  #stage.code.compare.wide { grid-template-columns: 1fr 4fr }
+  .code.compare.wide #codebox { grid-row: span 2 }
+  textarea, #viewM, #codebox { display: none }
+  .code #codebox { display: grid; min-height: 0 }
+  .code textarea { display: block; height: 100%; resize: none; background: #060606; color: var(--ink); border: 0; padding: 12px; font: inherit }
+  .compare #viewM { display: flex; background: #fff; color: #111 }
+  .view { cursor: grab; display: flex; min-height: 0; overflow: auto; padding: 20px; background: var(--bg) }
+  /* Fit the width and scroll down, so text stays readable. A click shows the real size. */
+  .view > svg { margin: auto; height: auto; max-width: 100%; flex: none }
+  .view.natural > svg { max-width: none !important }
+  .erro { margin: auto; color: #ff8a8e; white-space: pre-wrap }
+  #result { margin: 0; padding: 0 20px 10px; color: var(--mute); font-size: 11px }
+  #result:empty { display: none }
+  /* Materials. Only the page does this: the SVG the tool writes is the plain dark theme. */
+  [data-material=sanguine] { --a:#ef4a5a; --b:#6d0b14; --c:#ffd6da }
+  [data-material=neon]     { --a:#b58cff; --b:#2a1466; --c:#f0e6ff }
+  [data-material=aurora]   { --a:#6ff5e0; --b:#1b1a6e; --c:#e6fffb }
+  [data-material=ember]    { --a:#ffa04d; --b:#6a1d05; --c:#fff0d6 }
+  [data-material=halftone] { --a:#ef4a5a; --b:#160406; --c:#ffd6da }
+  #viewB svg .bg { fill: transparent }
+  #viewB svg .node { fill: url(#liquid); stroke: var(--a); filter: drop-shadow(0 0 5px var(--a)) }
+  [data-material=halftone] #viewB svg .node { fill: url(#dots); filter: none; stroke-width: 2 }
+  #viewB svg text { fill: var(--c); paint-order: stroke; stroke: #0b0b0b; stroke-width: 3px; stroke-linejoin: round }
+  #viewB svg .group { fill: var(--a); fill-opacity: .05; stroke: var(--a); stroke-opacity: .5 }
+  #viewB svg .title { fill: var(--a); letter-spacing: .08em }
+  #viewB svg .tag { fill: #0c0c0c }
+  #viewB svg .edge { stroke: var(--a); stroke-opacity: .45 }
+  #viewB svg .head { fill: var(--a) }
+  #viewB svg .cross { stroke: var(--a) }
+  #viewB svg .flow { fill: none; stroke: var(--a); stroke-width: 2.5; stroke-linecap: round; stroke-dasharray: 2 4 10 26; filter: drop-shadow(0 0 4px var(--a)); animation: flow 1.1s linear infinite }
+  @keyframes flow { to { stroke-dashoffset: -42 } }
+  .paused .flow { animation-play-state: paused }
+  /* Glow and motion are switched off on very large charts, where they make scrolling crawl. */
+  #viewB.heavy svg .node { filter: none }
+  #viewB.heavy svg .flow { display: none }
+  @media (prefers-reduced-motion: reduce) { #viewB svg .flow { animation: none } }
+
+  /* "soft": the diagram as a calm app screen. Rules in ../DESIGN.md. Only the chart changes. */
+  [data-material=soft] { --a:#5d8ea8; --b:#dfe8f0; --c:#14161c }
+  [data-material=soft] #viewB { background: linear-gradient(180deg, #6d9cb4 0%, #b4c8d6 40%, #e6eaf0 100%) }
+  [data-material=soft] #viewB svg { font-family: -apple-system, BlinkMacSystemFont, Inter, sans-serif }
+  [data-material=soft] #viewB svg .node { fill: url(#card); stroke: #fff; stroke-width: 1.5; filter: drop-shadow(0 8px 14px rgb(22 44 66 / .24)) }
+  [data-material=soft] #viewB svg polygon.node { stroke-width: 7; stroke-linejoin: round }
+  [data-material=soft] #viewB svg path.node { stroke: #9fb2c6; stroke-width: 1.25 }
+  [data-material=soft] #viewB svg circle.node, [data-material=soft] #viewB svg rect.node[rx="22"] { fill: #0f1115; stroke: #0f1115 }
+  [data-material=soft] #viewB svg text { fill: #14161c; stroke: none; font-weight: 600 }
+  [data-material=soft] #viewB svg circle.node + text, [data-material=soft] #viewB svg rect.node[rx="22"] + text { fill: #fff }
+  [data-material=soft] #viewB svg .group { fill: #fff; fill-opacity: .34; stroke: #fff; stroke-opacity: .8; stroke-dasharray: none; rx: 26px }
+  [data-material=soft] #viewB svg .title { fill: #2c4356; letter-spacing: 0 }
+  [data-material=soft] #viewB svg .tag { fill: #fff; rx: 9px }
+  [data-material=soft] #viewB svg .edge { stroke: #4b6a80; stroke-opacity: .85; stroke-width: 2 }
+  [data-material=soft] #viewB svg .head { fill: #3c5a70 }
+  [data-material=soft] #viewB svg .cross { stroke: #3c5a70; stroke-width: 3 }
+  [data-material=soft] #viewB svg .flow { stroke: #fff; stroke-width: 3; stroke-dasharray: 0.1 41.9; filter: none; opacity: 1; animation-duration: 2s }
+  [data-material=soft] #viewB.heavy svg .node { filter: none }
+  [data-material=soft] #viewB .erro { color: #7a1020 }
+  [data-material=soft] #viewB svg { overflow: visible } /* shadows are not cut at the edge */
+  @media (max-width: 900px) {
+    .app { display: block; height: auto }
+    #examples { display: flex; overflow: auto } #examples button { width: auto; white-space: nowrap; flex: none }
+    #stage, #stage.code, #stage.compare, #stage.compare.wide, #stage.code.compare, #stage.code.compare.wide { display: grid; grid-template-columns: minmax(0, 1fr); grid-auto-rows: 60vh }
+    .code.compare.wide #codebox { grid-row: auto }
+  }
+</style>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <linearGradient id="liquid" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" style="stop-color: var(--a); stop-opacity: .55"/>
+      <stop offset=".45" style="stop-color: var(--b)"/>
+      <stop offset="1" style="stop-color: #0b0b0b"/>
+    </linearGradient>
+    <pattern id="dots" width="6" height="6" patternUnits="userSpaceOnUse">
+      <rect width="6" height="6" fill="#120305"/><rect width="3" height="3" style="fill: var(--a); opacity: .75"/>
+    </pattern>
+    <linearGradient id="card" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#e9eef6"/>
+    </linearGradient>
+  </defs>
+</svg>
+
+<div class="app">
+  <aside>
+    <div class="brand">
+      <svg viewBox="0 0 16 22" aria-hidden="true"><path d="M8 0C8 0 0 9 0 14a8 8 0 0 0 16 0C16 9 8 0 8 0z"/></svg>
+      <div><h1>hemogram</h1><small>Blood 0.0.25 · <span id="sizeB"></span></small></div>
+    </div>
+    <div id="examples" role="group" data-i18n-label="examples"></div>
+    <p data-i18n="about"></p>
+  </aside>
+
+  <main class="work">
+    <header>
+      <div><span id="fig"></span><strong id="name"></strong></div>
+      <div class="times">
+        <button id="lang"></button>
+        <div><small>hemogram</small><b id="timeB">…</b></div>
+        <div id="mermaidTime" hidden><small>Mermaid <span id="ver"></span></small><b id="timeM">…</b></div>
+      </div>
+    </header>
+    <div id="stage">
+      <div id="codebox"><textarea id="src" spellcheck="false" data-i18n-label="source"></textarea></div>
+      <div class="view" id="viewB" data-i18n-title="zoom"></div>
+      <div class="view" id="viewM"></div>
+    </div>
+    <div class="toolbar">
+      <div id="materials" role="group" data-i18n-label="material"></div>
+      <div>
+        <button id="prev" data-i18n-label="prev">&lt;</button>
+        <button id="next" data-i18n-label="next">&gt;</button>
+        <button id="pause"></button>
+        <button id="code" class="toggle" aria-pressed="false" data-i18n="code"></button>
+        <button id="compare" class="toggle" aria-pressed="false" data-i18n="compare"></button>
+        <button id="bench" data-i18n="bench"></button>
+      </div>
+    </div>
+    <p id="result"></p>
+  </main>
+</div>
+
+<script src="vendor/mermaid.min.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+
+// English is the default. ?lang=pt or the button switches; the choice is remembered.
+const STRINGS = {
+  en: {
+    about: "Mermaid syntax, not affiliated with Mermaid. Time runs from text to SVG on screen; effects are not counted.",
+    examples: "Example", source: "Diagram source", zoom: "Pinch or ⌘ + scroll to zoom, drag to move, double-click to reset", material: "Material",
+    prev: "Previous example", next: "Next example", pause: "pause", resume: "resume",
+    code: "edit code", compare: "compare with Mermaid", bench: "run 20 times",
+    memory: "out of memory", internal: "internal failure: ", line: n => `error: unsupported syntax on line ${n}`,
+    utf8: "error: input is not UTF-8", error: "error",
+    missing: "vendor/mermaid.min.js did not load. Run playground/build.sh.",
+    measuring: "Measuring…", refused: "One of the two did not accept this diagram.",
+    result: (b, m, x) => `Median of 20: hemogram ${b}, Mermaid ${m} (${x}×). Without effects.`,
+    other: "PT", otherName: "Mudar para português",
+  },
+  pt: {
+    about: "Sintaxe Mermaid, sem vínculo com o Mermaid. O tempo vai do texto ao SVG na tela; os efeitos não contam.",
+    examples: "Exemplo", source: "Fonte do diagrama", zoom: "Pinça ou ⌘ + rolagem para ampliar, arraste para mover, duplo clique para voltar", material: "Material",
+    prev: "Exemplo anterior", next: "Próximo exemplo", pause: "pausar", resume: "continuar",
+    code: "editar código", compare: "comparar com Mermaid", bench: "medir 20 vezes",
+    memory: "sem memória", internal: "falha interna: ", line: n => `erro: sintaxe não suportada na linha ${n}`,
+    utf8: "erro: o texto não é UTF-8", error: "erro",
+    missing: "Não carregou vendor/mermaid.min.js. Rode playground/build.sh.",
+    measuring: "Medindo…", refused: "Um dos dois não aceitou este diagrama.",
+    result: (b, m, x) => `Mediana de 20: hemogram ${b}, Mermaid ${m} (${x}×). Sem efeitos.`,
+    other: "EN", otherName: "Switch to English",
+  },
+};
+const asked = new URLSearchParams(location.search).get("lang") || localStorage.getItem("lang");
+let lang = asked === "pt" ? "pt" : "en";
+const t = key => STRINGS[lang][key];
+const bytes = Uint8Array.from(atob("__WASM__"), c => c.charCodeAt(0));
+const module = new WebAssembly.Module(bytes);
+const encoder = new TextEncoder(), decoder = new TextDecoder();
+let wasm;
+
+function start() {
+  wasm = new WebAssembly.Instance(module, {}).exports;
+  wasm.__wasm_call_ctors();
+}
+
+function renderBlood(source) {
+  const input = encoder.encode(source);
+  const inPtr = wasm.blood_alloc(input.length || 1, 16) >>> 0;
+  if (!inPtr) throw new Error(t("memory"));
+  new Uint8Array(wasm.memory.buffer, inPtr, input.length).set(input);
+  let size = 1 << 16;
+  for (;;) {
+    const outPtr = wasm.blood_alloc(size, 16) >>> 0;
+    if (!outPtr) throw new Error(t("memory"));
+    const length = wasm.render_svg(inPtr, input.length, outPtr, size) >>> 0;
+    const text = length <= size ? decoder.decode(new Uint8Array(wasm.memory.buffer, outPtr, length)) : null;
+    wasm.blood_free(outPtr, size);
+    if (text !== null) { wasm.blood_free(inPtr, input.length || 1); return text; }
+    size = length;
+  }
+}
+
+function fail(view, message) {
+  const p = document.createElement("p");
+  p.className = "erro";
+  p.textContent = message;
+  view.replaceChildren(p);
+}
+
+// Both sides are timed the same way: source text to a laid-out SVG in the page.
+async function timed(view, produce) {
+  const t0 = performance.now();
+  const svg = await produce();
+  if (svg.startsWith("error:")) {
+    const line = svg.match(/line (\d+)/);
+    fail(view, line ? t("line")(line[1]) : t("utf8"));
+    return null;
+  }
+  view.innerHTML = svg;
+  view.getBoundingClientRect();
+  return performance.now() - t0;
+}
+
+// The moving stream is a copy of every solid edge, added after the clock stops.
+function decorate() {
+  const view = $("viewB");
+  view.classList.toggle("heavy", view.querySelectorAll(".node").length > 80);
+  const box = view.querySelector("svg")?.viewBox.baseVal;
+  $("stage").classList.toggle("wide", !!box && box.width > box.height * 1.6);
+  for (const shape of view.querySelectorAll("rect.node")) {
+    if (+shape.getAttribute("rx") <= 10) shape.setAttribute("rx", 14);
+  }
+  for (const edge of view.querySelectorAll("path.edge")) {
+    if (edge.hasAttribute("stroke-dasharray")) continue;
+    const flow = edge.cloneNode();
+    flow.setAttribute("class", "flow");
+    edge.after(flow);
+  }
+}
+
+// Pinch (or ⌘/ctrl + wheel) zooms around the pointer, dragging scrolls, double-click fits again.
+function explore(view) {
+  view.addEventListener("wheel", e => {
+    const svg = view.querySelector("svg");
+    if (!svg || !(e.ctrlKey || e.metaKey)) return;
+    e.preventDefault();
+    const before = svg.getBoundingClientRect();
+    const fx = (e.clientX - before.left) / before.width, fy = (e.clientY - before.top) / before.height;
+    const natural = svg.viewBox.baseVal.width;
+    const width = Math.min(natural * 4, Math.max(natural * .1, before.width * Math.exp(-e.deltaY * .01)));
+    svg.style.width = width + "px";
+    svg.style.maxWidth = "none";
+    const after = svg.getBoundingClientRect();
+    view.scrollLeft += after.left + fx * after.width - e.clientX;
+    view.scrollTop += after.top + fy * after.height - e.clientY;
+  }, { passive: false });
+  view.addEventListener("pointerdown", e => {
+    if (e.button !== 0 || e.pointerType === "touch") return;
+    const x = e.clientX + view.scrollLeft, y = e.clientY + view.scrollTop;
+    const move = m => { view.scrollLeft = x - m.clientX; view.scrollTop = y - m.clientY; };
+    const stop = () => { removeEventListener("pointermove", move); removeEventListener("pointerup", stop); };
+    addEventListener("pointermove", move);
+    addEventListener("pointerup", stop);
+    e.preventDefault();
+  });
+  view.addEventListener("dblclick", () => {
+    const svg = view.querySelector("svg");
+    if (svg) { svg.style.width = svg.style.maxWidth = ""; enlarge(view); }
+  });
+}
+
+// Small drawings grow to use the space. Both sides get the same treatment.
+function enlarge(view) {
+  const svg = view.querySelector("svg");
+  const box = svg?.viewBox.baseVal;
+  if (!box || !box.width) return;
+  const scale = Math.min((view.clientWidth - 48) / box.width, (view.clientHeight - 48) / box.height, 1.9);
+  if (scale > 1) { svg.style.width = box.width * scale + "px"; svg.style.maxWidth = "100%"; }
+}
+
+// With its own fonts a chart is drawn twice: the labels are measured as they really
+// look, then laid out again. Both passes count in the time.
+const CUSTOM_FONT = /fontFamily|fontSize|font-family|font-size|font-weight|font-style/;
+function draw(source) {
+  const svg = renderBlood(source);
+  if (!CUSTOM_FONT.test(source) || svg.startsWith("error:")) return svg;
+  const view = $("viewB");
+  view.innerHTML = svg;
+  const widths = [...view.querySelectorAll("text")].map(el => `%%width ${Math.ceil(el.getComputedTextLength())} ${el.textContent}`);
+  return renderBlood(source + "\n" + widths.join("\n"));
+}
+
+async function blood(source) {
+  try {
+    const t = await timed($("viewB"), () => draw(source));
+    if (t !== null) decorate();
+    return t;
+  } catch (e) { start(); fail($("viewB"), t("internal") + e.message); return null; }
+}
+
+let serial = 0;
+async function official(source) {
+  const id = "m" + (++serial);
+  try { return await timed($("viewM"), async () => (await mermaid.render(id, source)).svg); }
+  catch (e) { document.getElementById("d" + id)?.remove(); fail($("viewM"), e.message); return null; }
+}
+
+const ms = v => v === null ? t("error") : (v < 10 ? v.toFixed(2) : v.toFixed(0)).replace(".", lang === "pt" ? "," : ".") + " ms";
+const comparing = () => $("stage").classList.contains("compare");
+
+let busy = false, again = false;
+async function update() {
+  if (busy) { again = true; return; }
+  busy = true; $("bench").disabled = true;
+  const source = $("src").value;
+  $("timeB").textContent = ms(await blood(source));
+  if (comparing()) {
+    if (window.mermaid) $("timeM").textContent = ms(await official(source));
+    else fail($("viewM"), t("missing"));
+  }
+  enlarge($("viewB"));
+  if (comparing()) enlarge($("viewM"));
+  busy = false; $("bench").disabled = false;
+  if (again) { again = false; update(); }
+}
+
+const median = a => [...a].sort((x, y) => x - y)[a.length >> 1];
+
+function setCompare(on) {
+  $("stage").classList.toggle("compare", on);
+  $("compare").setAttribute("aria-pressed", on);
+  $("mermaidTime").hidden = !on;
+}
+
+async function benchmark() {
+  if (busy || !window.mermaid) return;
+  setCompare(true);
+  busy = true; $("bench").disabled = true; $("result").textContent = t("measuring");
+  const source = $("src").value, b = [], m = [];
+  const plain = async () => { try { return await timed($("viewB"), () => draw(source)); } catch { start(); return null; } };
+  await plain(); await official(source);          // warm-up, not counted
+  for (let i = 0; i < 20; i++) {
+    b.push(await plain());
+    m.push(await official(source));
+    await new Promise(r => setTimeout(r));
+  }
+  if (b.includes(null) || m.includes(null)) $("result").textContent = t("refused");
+  else {
+    const mb = median(b), mm = median(m);
+    $("timeB").textContent = ms(mb); $("timeM").textContent = ms(mm);
+    // The browser clock is coarse, so very small times get a floor.
+    $("result").textContent = t("result")(ms(mb), ms(mm), (mm / Math.max(mb, 0.1)).toFixed(0));
+  }
+  await blood(source);
+  enlarge($("viewB")); enlarge($("viewM"));
+  busy = false; $("bench").disabled = false;
+  if (again) { again = false; update(); }
+}
+
+function tree(n, step) {
+  let s = "flowchart TD\n";
+  for (let i = 1; i < n; i++) s += `  N${(i-1)>>1}[${step} ${(i-1)>>1}] --> N${i}[${step} ${i}]\n`;
+  for (let i = 3; i < n; i += 7) s += `  N${i} --> N${Math.floor(i/5)}\n`;
+  return s;
+}
+// [name, source] pairs, in the same order in both languages.
+const EXAMPLES = {
+  en: [
+    ["Subgraphs: collection", "flowchart TD\n  U((Visitor)) --> S[Site]\n  subgraph web [Browser]\n    S --> DL[dataLayer]\n    DL --> W[GTM Web]\n  end\n  W ==> SV\n  subgraph server [Server]\n    SV[GTM Server] --> C{Consent?}\n    C -->|yes| P[Remove PII]\n    subgraph dest [Destinations]\n      P --> GA[GA4]\n      P --> M[Meta CAPI]\n    end\n  end\n  C -. no .-> X((Drop))\n  GA --> R(Report)\n  M --x R\n  R <--> B[BigQuery]\n"],
+    ["Subgraphs: collection (LR)", "flowchart LR\n  U((Visitor)) --> S[Site]\n  subgraph web [Browser]\n    S --> DL[dataLayer]\n    DL --> W[GTM Web]\n  end\n  W ==> SV\n  subgraph server [Server]\n    SV[GTM Server] --> C{Consent?}\n    C -->|yes| P[Remove PII]\n    subgraph dest [Destinations]\n      P --> GA[GA4]\n      P --> M[Meta CAPI]\n    end\n  end\n  C -. no .-> X((Drop))\n  GA --> R(Report)\n  M --x R\n  R <--> B[BigQuery]\n"],
+    ["Order", "flowchart TD\n  A[Order] --> B{In stock?}\n  B -->|yes| C(Pick)\n  B -->|no| D[Buy]\n  D --> B\n  C --> E((End))\n"],
+    ["Consent (LR)", "flowchart LR\n  U[User] --> S[Site]\n  S --> C{Consent?}\n  C -->|yes| G[GA4]\n  C -->|no| X((Drop))\n  G --> B(BigQuery)\n"],
+    ["Funnel", "flowchart TD\n  A[Lead] --> B{Qualified?}\n  B -->|yes| C[Proposal]\n  B -->|no| D[Nurture]\n  C --> E{Closed?}\n  D --> B\n  E -->|yes| F[Onboarding]\n  E -->|no| D\n  A --> F\n  C --> G[Legal]\n  G --> F\n"],
+    ["Login with 2FA", "flowchart TD\nA[Open app] --> B{Session?}\nB -->|yes| H[Dashboard]\nB -->|no| C[Type password]\nC --> D{Password ok?}\nD -->|no| E{3 attempts?}\nE -->|no| C\nE -->|yes| F((Lock))\nD -->|yes| G[2FA code]\nG --> I{Code ok?}\nI -->|no| G\nI -->|yes| H\n"],
+    ["Checkout", "flowchart TD\nA[Cart] --> B{Signed in?}\nB -->|no| C[Sign up]\nC --> D[Address]\nB -->|yes| D\nD --> E[Shipping]\nE --> F{Payment}\nF -->|pix| G[QR Code]\nF -->|card| H[Authorization]\nF -->|bank slip| I[Issue slip]\nG --> J{Paid?}\nH --> J\nI --> J\nJ -->|yes| K((Order placed))\nJ -->|no| F\n"],
+    ["CI/CD deploy", "flowchart LR\nA(Push) --> B[Lint]\nB --> C[Tests]\nC --> D{Passed?}\nD -->|no| E[Notify author]\nE --> A\nD -->|yes| F[Build]\nF --> G[Staging]\nG --> H{Approved?}\nH -->|yes| I((Production))\nH -->|no| E\n"],
+    ["Server-side tracking", "flowchart LR\nA[Site] --> B[dataLayer]\nB --> C[GTM Web]\nC --> D[GTM Server]\nD --> E{Consent?}\nE -->|no| F((Drop))\nE -->|yes| G[Remove PII]\nG --> H[GA4]\nG --> I[Meta CAPI]\nG --> J[BigQuery]\nJ --> K(Dashboard)\n"],
+    ["A/B test", "flowchart TD\nA[Hypothesis] --> B[Pick metric]\nB --> C[Size sample]\nC --> D[Ship variants]\nD --> E{Sample reached?}\nE -->|no| D\nE -->|yes| F{Significant?}\nF -->|yes| G[Ship winner]\nF -->|no| H[Write up]\nG --> I((Next hypothesis))\nH --> I\n"],
+    ["Agent loop", "flowchart TD\nA((Order)) --> B[Model thinks]\nB --> C{Uses a tool?}\nC -->|yes| D{Allowed?}\nD -->|yes| E[Run]\nD -->|no| F[Ask the user]\nF --> B\nE --> G[Read result]\nG --> B\nC -->|no| H(Answer)\n"],
+    ["ETL", "flowchart TD\nA[Ads API] --> D[Extract]\nB[CRM] --> D\nC[Spreadsheets] --> D\nD --> E{Valid schema?}\nE -->|no| F[Quarantine]\nE -->|yes| G[Transform]\nG --> H[Load]\nH --> I[Data warehouse]\nI --> J(Report)\nI --> K(Alert)\n"],
+    ["Support", "flowchart TD\nA[Ticket] --> B{Urgent?}\nB -->|yes| C[On call]\nB -->|no| D[Queue]\nD --> E[Level 1]\nE --> F{Solved?}\nF -->|no| G[Level 2]\nF -->|yes| H((Close))\nC --> G\nG --> I{Solved?}\nI -->|yes| H\nI -->|no| J[Engineering]\nJ --> H\n"],
+    ["Shapes and styles", "flowchart LR\n  A([Start]) --> B[/Input/] & C[[Job]]\n  B & C --> D{{Prepare}}\n  D --> E[(Database)]\n  D --> F>Alert]:::warn\n  E --> G[\\Output\\]\n  G --> H(((Done))):::ok\n  classDef warn fill:#ffd166,stroke:#b45309,stroke-width:3px\n  classDef ok fill:#14532d,stroke:#4ade80,color:#dcfce7\n"],
+    ["Fonts", "%%{init: {\"themeVariables\": {\"fontFamily\": \"Georgia, serif\", \"fontSize\": \"17px\"}}}%%\nflowchart LR\n  A([Draft]) --> B[Review by the editor]:::mono\n  B -->|approved| C[Publish]:::big\n  B -->|changes| A\n  classDef mono font-family:Courier,font-size:15px\n  classDef big font-family:Impact,font-size:28px\n"],
+    ["100 nodes", tree(100, "Step")], ["200 nodes", tree(200, "Step")],
+  ],
+  pt: [
+    ["Subgraphs: coleta", "flowchart TD\n  U((Visitante)) --> S[Site]\n  subgraph web [Navegador]\n    S --> DL[dataLayer]\n    DL --> W[GTM Web]\n  end\n  W ==> SV\n  subgraph server [Servidor]\n    SV[GTM Server] --> C{Consentiu?}\n    C -->|sim| P[Remove PII]\n    subgraph dest [Destinos]\n      P --> GA[GA4]\n      P --> M[Meta CAPI]\n    end\n  end\n  C -. não .-> X((Descarta))\n  GA --> R(Relatório)\n  M --x R\n  R <--> B[BigQuery]\n"],
+    ["Subgraphs: coleta (LR)", "flowchart LR\n  U((Visitante)) --> S[Site]\n  subgraph web [Navegador]\n    S --> DL[dataLayer]\n    DL --> W[GTM Web]\n  end\n  W ==> SV\n  subgraph server [Servidor]\n    SV[GTM Server] --> C{Consentiu?}\n    C -->|sim| P[Remove PII]\n    subgraph dest [Destinos]\n      P --> GA[GA4]\n      P --> M[Meta CAPI]\n    end\n  end\n  C -. não .-> X((Descarta))\n  GA --> R(Relatório)\n  M --x R\n  R <--> B[BigQuery]\n"],
+    ["Pedido", "flowchart TD\n  A[Pedido] --> B{Tem estoque?}\n  B -->|sim| C(Separar)\n  B -->|não| D[Comprar]\n  D --> B\n  C --> E((Fim))\n"],
+    ["Consentimento (LR)", "flowchart LR\n  U[Usuario] --> S[Site]\n  S --> C{Consentiu?}\n  C -->|sim| G[GA4]\n  C -->|nao| X((Descarta))\n  G --> B(BigQuery)\n"],
+    ["Funil", "flowchart TD\n  A[Lead] --> B{Qualificado?}\n  B -->|sim| C[Proposta]\n  B -->|nao| D[Nutricao]\n  C --> E{Fechou?}\n  D --> B\n  E -->|sim| F[Onboarding]\n  E -->|nao| D\n  A --> F\n  C --> G[Juridico]\n  G --> F\n"],
+    ["Login com 2FA", "flowchart TD\nA[Abre o app] --> B{Tem sessão?}\nB -->|sim| H[Painel]\nB -->|não| C[Digita senha]\nC --> D{Senha correta?}\nD -->|não| E{3 tentativas?}\nE -->|não| C\nE -->|sim| F((Bloqueia))\nD -->|sim| G[Código 2FA]\nG --> I{Código ok?}\nI -->|não| G\nI -->|sim| H\n"],
+    ["Checkout", "flowchart TD\nA[Carrinho] --> B{Logado?}\nB -->|não| C[Cadastro]\nC --> D[Endereço]\nB -->|sim| D\nD --> E[Frete]\nE --> F{Pagamento}\nF -->|pix| G[QR Code]\nF -->|cartão| H[Autorização]\nF -->|boleto| I[Emite boleto]\nG --> J{Pago?}\nH --> J\nI --> J\nJ -->|sim| K((Pedido feito))\nJ -->|não| F\n"],
+    ["Deploy CI/CD", "flowchart LR\nA(Push) --> B[Lint]\nB --> C[Testes]\nC --> D{Passou?}\nD -->|não| E[Avisa autor]\nE --> A\nD -->|sim| F[Build]\nF --> G[Staging]\nG --> H{Aprovado?}\nH -->|sim| I((Produção))\nH -->|não| E\n"],
+    ["Tracking server-side", "flowchart LR\nA[Site] --> B[dataLayer]\nB --> C[GTM Web]\nC --> D[GTM Server]\nD --> E{Consentiu?}\nE -->|não| F((Descarta))\nE -->|sim| G[Remove PII]\nG --> H[GA4]\nG --> I[Meta CAPI]\nG --> J[BigQuery]\nJ --> K(Dashboard)\n"],
+    ["Teste A/B", "flowchart TD\nA[Hipótese] --> B[Define métrica]\nB --> C[Calcula amostra]\nC --> D[Publica variantes]\nD --> E{Amostra atingida?}\nE -->|não| D\nE -->|sim| F{Significativo?}\nF -->|sim| G[Implementa vencedora]\nF -->|não| H[Documenta]\nG --> I((Próxima hipótese))\nH --> I\n"],
+    ["Loop de agente", "flowchart TD\nA((Pedido)) --> B[Modelo pensa]\nB --> C{Usa ferramenta?}\nC -->|sim| D{Permitido?}\nD -->|sim| E[Executa]\nD -->|não| F[Pergunta ao usuário]\nF --> B\nE --> G[Lê resultado]\nG --> B\nC -->|não| H(Responde)\n"],
+    ["ETL", "flowchart TD\nA[API de anúncios] --> D[Extrai]\nB[CRM] --> D\nC[Planilhas] --> D\nD --> E{Schema válido?}\nE -->|não| F[Quarentena]\nE -->|sim| G[Transforma]\nG --> H[Carrega]\nH --> I[Data warehouse]\nI --> J(Relatório)\nI --> K(Alerta)\n"],
+    ["Suporte", "flowchart TD\nA[Chamado] --> B{Urgente?}\nB -->|sim| C[Plantão]\nB -->|não| D[Fila]\nD --> E[Nível 1]\nE --> F{Resolveu?}\nF -->|não| G[Nível 2]\nF -->|sim| H((Fecha))\nC --> G\nG --> I{Resolveu?}\nI -->|sim| H\nI -->|não| J[Engenharia]\nJ --> H\n"],
+    ["Formas e estilos", "flowchart LR\n  A([Início]) --> B[/Entrada/] & C[[Tarefa]]\n  B & C --> D{{Prepara}}\n  D --> E[(Banco)]\n  D --> F>Alerta]:::warn\n  E --> G[\\Saída\\]\n  G --> H(((Fim))):::ok\n  classDef warn fill:#ffd166,stroke:#b45309,stroke-width:3px\n  classDef ok fill:#14532d,stroke:#4ade80,color:#dcfce7\n"],
+    ["Fontes", "%%{init: {\"themeVariables\": {\"fontFamily\": \"Georgia, serif\", \"fontSize\": \"17px\"}}}%%\nflowchart LR\n  A([Rascunho]) --> B[Revisão do editor]:::mono\n  B -->|aprovado| C[Publicar]:::big\n  B -->|ajustes| A\n  classDef mono font-family:Courier,font-size:15px\n  classDef big font-family:Impact,font-size:28px\n"],
+    ["100 nós", tree(100, "Passo")], ["200 nós", tree(200, "Passo")],
+  ],
+};
+let current = 0;
+
+function chip(row, label, press) {
+  const button = document.createElement("button");
+  button.textContent = label;
+  button.setAttribute("aria-pressed", "false");
+  button.onclick = () => press(button);
+  $(row).append(button);
+  return button;
+}
+
+function pick(i) {
+  const list = EXAMPLES[lang];
+  current = (i + list.length) % list.length;
+  [...$("examples").children].forEach((b, k) => b.setAttribute("aria-pressed", k === current));
+  $("fig").textContent = `FIG. ${current + 1} / ${list.length}`;
+  $("name").textContent = list[current][0];
+  $("src").value = list[current][1];
+  $("result").textContent = "";
+  update();
+}
+
+const materials = { soft: "#8fb4c9", sanguine: "#ef4a5a", neon: "#b58cff", aurora: "#6ff5e0", ember: "#ffa04d", halftone: "#a5222f" };
+function paint(name) {
+  document.documentElement.dataset.material = name;
+  for (const b of $("materials").children) b.setAttribute("aria-pressed", b.textContent === name);
+}
+for (const [name, colour] of Object.entries(materials)) chip("materials", name, () => paint(name)).style.setProperty("--chip", colour);
+EXAMPLES[lang].forEach(([name], i) => chip("examples", name, () => pick(i)));
+
+const pauseLabel = () => $("pause").textContent = t($("viewB").classList.contains("paused") ? "resume" : "pause");
+function translate() {
+  document.documentElement.lang = lang === "pt" ? "pt-BR" : "en";
+  for (const el of document.querySelectorAll("[data-i18n]")) el.textContent = t(el.dataset.i18n);
+  for (const el of document.querySelectorAll("[data-i18n-label]")) el.setAttribute("aria-label", t(el.dataset.i18nLabel));
+  for (const el of document.querySelectorAll("[data-i18n-title]")) el.title = t(el.dataset.i18nTitle);
+  [...$("examples").children].forEach((b, k) => b.textContent = EXAMPLES[lang][k][0]);
+  $("lang").textContent = t("other");
+  $("lang").setAttribute("aria-label", t("otherName"));
+  pauseLabel();
+}
+$("lang").onclick = () => {
+  lang = lang === "en" ? "pt" : "en";
+  localStorage.setItem("lang", lang);
+  translate();
+  pick(current);
+};
+
+$("prev").onclick = () => pick(current - 1);
+$("next").onclick = () => pick(current + 1);
+$("pause").onclick = () => { $("viewB").classList.toggle("paused"); pauseLabel(); };
+$("code").onclick = () => $("code").setAttribute("aria-pressed", $("stage").classList.toggle("code"));
+$("compare").onclick = () => { setCompare(!comparing()); update(); };
+$("src").oninput = update;
+$("bench").onclick = benchmark;
+$("sizeB").textContent = Math.round(bytes.length / 1024) + " KB";
+if (window.mermaid) { mermaid.initialize({ startOnLoad: false, maxEdges: 2000 }); $("ver").textContent = "12.4.1"; }
+start();
+paint("soft");
+explore($("viewB"));
+explore($("viewM"));
+setCompare(true);
+translate();
+pick(0);
+</script>
+</html>

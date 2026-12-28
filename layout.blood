@@ -1,0 +1,696 @@
+namespace hemogram
+
+/// Depth-first walk: records finishing order and marks edges that close a cycle.
+fn visit(mut g: Graph, u: u64, mut state: Vec<u8>, mut done: Vec<u64>) {
+    state[u] = 1
+    for e in 0..g.edges.len() {
+        if g.edges[e].from != u { continue }
+        let v = g.edges[e].to
+        if state[v] == 1 {
+            g.edges[e].back = true
+        } else if state[v] == 0 {
+            visit(mut g, v, mut state, mut done)
+        }
+    }
+    state[u] = 2
+    done.push(u)
+}
+
+fn assign_ranks(mut g: Graph) {
+    let state = Vec.filled<u8>(g.nodes.len(), 0)
+    let done = Vec.new<u64>()
+    for u in 0..g.nodes.len() {
+        if state[u] == 0 { visit(mut g, u, mut state, mut done) }
+    }
+    let k = done.len()
+    while k > 0 {
+        k -= 1
+        let u = done[k]
+        for e in 0..g.edges.len() {
+            if g.edges[e].from != u || g.edges[e].back { continue }
+            let v = g.edges[e].to
+            g.nodes[v].rank = std.num.max(g.nodes[v].rank, g.nodes[u].rank + 1)
+        }
+    }
+}
+
+/// The measured width when the caller sent one, else 8px a character at 14px.
+fn label_width(g: Graph, s: str, size: u64) -> u64 {
+    let widest: u64 = 0
+    for w in 0..g.widths.len() {
+        if g.widths[w].label == s { widest = std.num.max(widest, g.widths[w].px) }
+    }
+    if widest > 0 { widest } else { text_width(s) * size / 14 }
+}
+
+fn text_width(s: str) -> u64 {
+    let n: u64 = 0
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b < 128 || b >= 192 { n += 1 }
+    }
+    n * 8
+}
+
+fn assign_sizes(mut g: Graph) {
+    for i in 0..g.nodes.len() {
+        let size = if g.nodes[i].size == 0 { g.size } else { g.nodes[i].size }
+        let w = std.num.max(label_width(g, g.nodes[i].label, size) + 40, 88)
+        let tall = std.num.max(44, size * 2 + 16)
+        let h = tall
+        let shape = g.nodes[i].shape
+        if shape == .Diamond {
+            w += 48
+            h = tall + 28
+        } else if shape == .Circle {
+            w -= 16
+            h = w
+        } else if shape == .DoubleCircle {
+            w -= 8
+            h = w
+        } else if shape == .Cylinder {
+            h = tall + 12
+        } else if shape == .Hexagon || shape == .Subroutine || shape == .Flag {
+            w += 20
+        } else if shape == .Lean || shape == .LeanBack || shape == .Trapezoid || shape == .TrapezoidUp {
+            w += 32
+        }
+        g.nodes[i].w = w
+        g.nodes[i].h = h
+    }
+}
+
+/// Splits edges that skip ranks, so each one gets its own lane past the boxes.
+/// `chain` lists the nodes of an edge from the upper rank to the lower one.
+fn add_lanes(mut g: Graph) {
+    for e in 0..g.edges.len() {
+        let top = if g.edges[e].back { g.edges[e].to } else { g.edges[e].from }
+        let bottom = if g.edges[e].back { g.edges[e].from } else { g.edges[e].to }
+        let chain = Vec.new<u64>()
+        chain.push(top)
+        let r = g.nodes[top].rank + 1
+        while r < g.nodes[bottom].rank {
+            chain.push(g.nodes.len())
+            let group = common(g, g.nodes[top].group, g.nodes[bottom].group)
+            g.nodes.push(Node { id: "", label: "", shape: .Dummy, rank: r, w: 10, h: 10, group: group })
+            r += 1
+        }
+        chain.push(bottom)
+        g.edges[e].chain = move chain
+    }
+}
+
+/// Neighbours of every node, built once so the passes don't rescan all edges.
+struct Links { up: Vec<Vec<u64>>, down: Vec<Vec<u64>>, gaps: Vec<Vec<(u64, u64)>> }
+
+fn link(g: Graph, ranks: u64) -> Links {
+    let links = Links { up: Vec.new<Vec<u64>>(), down: Vec.new<Vec<u64>>(), gaps: Vec.new<Vec<(u64, u64)>>() }
+    for i in 0..g.nodes.len() {
+        links.up.push(Vec.new<u64>())
+        links.down.push(Vec.new<u64>())
+    }
+    for r in 0..ranks { links.gaps.push(Vec.new<(u64, u64)>()) }
+    for e in 0..g.edges.len() {
+        for s in 1..g.edges[e].chain.len() {
+            let above = g.edges[e].chain[s - 1]
+            let below = g.edges[e].chain[s]
+            links.up[below].push(above)
+            links.down[above].push(below)
+            links.gaps[g.nodes[above].rank].push((above, below))
+        }
+    }
+    links
+}
+
+/// Reorders one rank by the average position of the neighbours above (or below).
+fn sweep(mut layer: Vec<u64>, mut place: Vec<u64>, neighbours: Vec<Vec<u64>>) {
+    let keys = Vec.new<u64>()
+    for k in 0..layer.len() {
+        let i = layer[k]
+        let sum: u64 = 0
+        let count = neighbours[i].len()
+        for n in 0..count { sum += place[neighbours[i][n]] }
+        let key = if count == 0 { k * 1000 } else { sum * 1000 / count }
+        keys.push((key * 100000 + k) * 100000 + i)
+    }
+    keys.sort()
+    for k in 0..layer.len() {
+        let i = keys[k] % 100000
+        layer[k] = i
+        place[i] = k
+    }
+}
+
+/// Segments cross when their ends are in opposite order. Only the same gap counts.
+fn crossings(links: Links, place: Vec<u64>) -> u64 {
+    let n: u64 = 0
+    for r in 0..links.gaps.len() {
+        let ends = Vec.new<u64>()
+        for s in 0..links.gaps[r].len() {
+            let pair = links.gaps[r][s]
+            ends.push(place[pair.0] * 100000 + place[pair.1])
+        }
+        ends.sort()
+        for a in 0..ends.len() {
+            for b in a + 1..ends.len() {
+                if ends[a] / 100000 < ends[b] / 100000 && ends[a] % 100000 > ends[b] % 100000 { n += 1 }
+            }
+        }
+    }
+    n
+}
+
+/// Ranks in reading order, keeping the sweep with the fewest crossings.
+fn order(g: Graph, links: Links, ranks: u64) -> Vec<Vec<u64>> {
+    let layers = Vec.new<Vec<u64>>()
+    let place = Vec.filled<u64>(g.nodes.len(), 0)
+    for r in 0..ranks {
+        let layer = Vec.new<u64>()
+        for i in 0..g.nodes.len() {
+            if g.nodes[i].rank != r { continue }
+            place[i] = layer.len()
+            layer.push(i)
+        }
+        layers.push(move layer)
+    }
+    let best = layers.clone()
+    let fewest = crossings(links, place)
+    for round in 0..8 {
+        let down = round % 2 == 0
+        for step in 1..ranks {
+            let r = if down { step } else { ranks - 1 - step }
+            if down {
+                sweep(mut layers[r], mut place, links.up)
+            } else {
+                sweep(mut layers[r], mut place, links.down)
+            }
+        }
+        let n = crossings(links, place)
+        if n < fewest {
+            fewest = n
+            best = layers.clone()
+        }
+    }
+    best
+}
+
+fn cross_size(g: Graph, i: u64) -> u64 {
+    if g.horizontal { g.nodes[i].h } else { g.nodes[i].w }
+}
+
+/// Least distance between the centres of two neighbours in a rank.
+fn apart(g: Graph, a: u64, b: u64) -> u64 {
+    (cross_size(g, a) + cross_size(g, b)) / 2 + SIBLING
+}
+
+/// Lane-to-lane segments pull hardest, so long edges run straight.
+fn pull(g: Graph, a: u64, b: u64) -> u64 {
+    let lanes: u64 = 0
+    if g.nodes[a].shape == .Dummy { lanes += 1 }
+    if g.nodes[b].shape == .Dummy { lanes += 1 }
+    if lanes == 2 { 8 } else if lanes == 1 { 2 } else { 1 }
+}
+
+/// Moves a rank towards its neighbours without reordering or overlapping it.
+fn settle(g: Graph, links: Links, layer: Vec<u64>, mut centres: Vec<u64>, from_above: bool, from_below: bool) {
+    let low = Vec.new<u64>()
+    for k in 0..layer.len() {
+        let i = layer[k]
+        let sum: u64 = 0
+        let weight: u64 = 0
+        if from_above {
+            for n in 0..links.up[i].len() {
+                let j = links.up[i][n]
+                let p = pull(g, j, i)
+                sum += centres[j] * p
+                weight += p
+            }
+        }
+        if from_below {
+            for n in 0..links.down[i].len() {
+                let j = links.down[i][n]
+                let p = pull(g, i, j)
+                sum += centres[j] * p
+                weight += p
+            }
+        }
+        low.push(if weight == 0 { centres[i] } else { sum / weight })
+    }
+    // Push overlaps right in one copy and left in the other, then take the middle.
+    let high = low.clone()
+    for k in 1..layer.len() {
+        low[k] = std.num.max(low[k], low[k - 1] + apart(g, layer[k - 1], layer[k]))
+    }
+    let k = layer.len()
+    while k > 1 {
+        k -= 1
+        high[k - 1] = std.num.min(high[k - 1], high[k] - apart(g, layer[k - 1], layer[k]))
+    }
+    for k in 0..layer.len() { centres[layer[k]] = (low[k] + high[k]) / 2 }
+}
+
+fn fits(g: Graph, layer: Vec<u64>, centres: Vec<u64>, i: u64, at: u64) -> bool {
+    for k in 0..layer.len() {
+        if layer[k] != i { continue }
+        if k > 0 && at < centres[layer[k - 1]] + apart(g, layer[k - 1], i) { return false }
+        if k + 1 < layer.len() && at + apart(g, i, layer[k + 1]) > centres[layer[k + 1]] { return false }
+    }
+    true
+}
+
+/// Puts all lanes of a long edge on one line, where there is room for that.
+fn straighten(g: Graph, layers: Vec<Vec<u64>>, mut centres: Vec<u64>) {
+    for e in 0..g.edges.len() {
+        let n = g.edges[e].chain.len()
+        if n < 4 { continue }
+        for pick in 1..n - 1 {
+            let at = centres[g.edges[e].chain[pick]]
+            let free = true
+            for s in 1..n - 1 {
+                let i = g.edges[e].chain[s]
+                if !fits(g, layers[g.nodes[i].rank], centres, i, at) { free = false }
+            }
+            if free {
+                for s in 1..n - 1 { centres[g.edges[e].chain[s]] = at }
+                break
+            }
+        }
+    }
+}
+
+/// Cross-axis centres, offset far from zero so they can move either way.
+fn align(g: Graph, links: Links, layers: Vec<Vec<u64>>) -> Vec<u64> {
+    let centres = Vec.filled<u64>(g.nodes.len(), 0)
+    for r in 0..layers.len() {
+        let at: u64 = 1000000
+        for k in 0..layers[r].len() {
+            if k > 0 { at += apart(g, layers[r][k - 1], layers[r][k]) }
+            centres[layers[r][k]] = at
+        }
+    }
+    let ranks = layers.len()
+    for round in 0..12 {
+        let down = round % 2 == 0
+        for step in 1..ranks {
+            let r = if down { step } else { ranks - 1 - step }
+            settle(g, links, layers[r], mut centres, down, !down)
+        }
+    }
+    for r in 0..ranks { settle(g, links, layers[r], mut centres, true, true) }
+    straighten(g, layers, mut centres)
+    centres
+}
+
+// Spacing on an 8-point grid: room around a box, inside a subgraph and for its title.
+const SIBLING: u64 = 32
+const PAD: u64 = 24
+const TITLE: u64 = 24
+
+fn inside(g: Graph, group: u64, outer: u64) -> bool {
+    let c = group
+    while c != NONE {
+        if c == outer { return true }
+        c = g.groups[c].parent
+    }
+    false
+}
+
+/// The innermost subgraph holding both.
+fn common(g: Graph, a: u64, b: u64) -> u64 {
+    let c = a
+    while c != NONE && !inside(g, b, c) { c = g.groups[c].parent }
+    c
+}
+
+/// A subgraph spans ranks; one with no member in a rank still has to keep others out.
+fn fill_groups(mut g: Graph) {
+    let c = g.groups.len()
+    while c > 0 {
+        c -= 1
+        let first: u64 = NONE
+        let last: u64 = 0
+        for i in 0..g.nodes.len() {
+            if !inside(g, g.nodes[i].group, c) { continue }
+            first = std.num.min(first, g.nodes[i].rank)
+            last = std.num.max(last, g.nodes[i].rank)
+        }
+        if first == NONE { continue }
+        for r in first..=last {
+            let found = false
+            for i in 0..g.nodes.len() {
+                if g.nodes[i].rank == r && inside(g, g.nodes[i].group, c) { found = true }
+            }
+            if !found { g.nodes.push(Node { id: "", label: "", shape: .Dummy, rank: r, w: 10, h: 10, group: c }) }
+        }
+    }
+}
+
+/// The child of `level` that leads to node `i`: a subgraph, or the node itself.
+fn item(g: Graph, i: u64, level: u64) -> u64 {
+    let c = g.nodes[i].group
+    let child = NONE
+    while c != level {
+        child = c
+        c = g.groups[c].parent
+    }
+    child
+}
+
+/// Keeps members of a subgraph side by side, in the same order on every rank.
+fn gather(g: Graph, mut layers: Vec<Vec<u64>>) {
+    let where_is = Vec.filled<u64>(g.nodes.len(), 0)
+    for r in 0..layers.len() {
+        for k in 0..layers[r].len() { where_is[layers[r][k]] = (2 * k + 1) * 5000 / layers[r].len() }
+    }
+    let score = Vec.filled<u64>(g.groups.len(), 0)
+    for c in 0..g.groups.len() {
+        let sum: u64 = 0
+        let count: u64 = 0
+        for i in 0..g.nodes.len() {
+            if g.nodes[i].shape != .Dummy && inside(g, g.nodes[i].group, c) {
+                sum += where_is[i]
+                count += 1
+            }
+        }
+        if count > 0 { score[c] = sum / count }
+    }
+    for r in 0..layers.len() {
+        for k in 1..layers[r].len() {
+            let j = k
+            while j > 0 && before(g, layers[r][j], layers[r][j - 1], where_is, score) {
+                let moved = layers[r][j]
+                layers[r][j] = layers[r][j - 1]
+                layers[r][j - 1] = moved
+                j -= 1
+            }
+        }
+    }
+}
+
+fn before(g: Graph, a: u64, b: u64, where_is: Vec<u64>, score: Vec<u64>) -> bool {
+    let level = common(g, g.nodes[a].group, g.nodes[b].group)
+    let ga = item(g, a, level)
+    let gb = item(g, b, level)
+    let ka = if ga == NONE { where_is[a] } else { score[ga] }
+    let kb = if gb == NONE { where_is[b] } else { score[gb] }
+    if ka != kb { return ka < kb }
+    let ta = if ga == NONE { NONE + a } else { ga }
+    let tb = if gb == NONE { NONE + b } else { gb }
+    ta < tb
+}
+
+/// Minimum distances along the cross axis. Variables are the node centres,
+/// then the left and right sides of each subgraph.
+struct Rules { out: Vec<Vec<(u64, u64)>>, sorted: Vec<u64> }
+
+fn rules(g: Graph, layers: Vec<Vec<u64>>) -> Rules {
+    let n = g.nodes.len()
+    let total = n + 2 * g.groups.len()
+    let out = Vec.new<Vec<(u64, u64)>>()
+    for v in 0..total { out.push(Vec.new<(u64, u64)>()) }
+    let lead: u64 = if g.horizontal { PAD + TITLE } else { PAD }
+
+    for i in 0..n {
+        let c = g.nodes[i].group
+        if c == NONE { continue }
+        let half = cross_size(g, i) / 2
+        out[n + 2 * c].push((i, half + lead))
+        out[i].push((n + 2 * c + 1, half + PAD))
+    }
+    for c in 0..g.groups.len() {
+        let p = g.groups[c].parent
+        if p != NONE {
+            out[n + 2 * p].push((n + 2 * c, lead))
+            out[n + 2 * c + 1].push((n + 2 * p + 1, PAD))
+        }
+        let title = if g.horizontal { TITLE + PAD } else { label_width(g, g.groups[c].title, g.size) + PAD * 2 }
+        out[n + 2 * c].push((n + 2 * c + 1, title))
+    }
+    for r in 0..layers.len() {
+        for k in 1..layers[r].len() {
+            let a = layers[r][k - 1]
+            let b = layers[r][k]
+            let level = common(g, g.nodes[a].group, g.nodes[b].group)
+            let ga = item(g, a, level)
+            let gb = item(g, b, level)
+            let from = if ga == NONE { a } else { n + 2 * ga + 1 }
+            let to = if gb == NONE { b } else { n + 2 * gb }
+            let d: u64 = SIBLING
+            if ga == NONE { d += cross_size(g, a) / 2 }
+            if gb == NONE { d += cross_size(g, b) / 2 }
+            out[from].push((to, d))
+        }
+    }
+
+    let waiting = Vec.filled<u64>(total, 0)
+    for v in 0..total {
+        for k in 0..out[v].len() { waiting[out[v][k].0] += 1 }
+    }
+    let sorted = Vec.new<u64>()
+    for v in 0..total {
+        if waiting[v] == 0 { sorted.push(v) }
+    }
+    let at: u64 = 0
+    while at < sorted.len() {
+        let v = sorted[at]
+        at += 1
+        for k in 0..out[v].len() {
+            let w = out[v][k].0
+            waiting[w] -= 1
+            if waiting[w] == 0 { sorted.push(w) }
+        }
+    }
+    Rules { out: out, sorted: sorted }
+}
+
+/// Moves positions as close to `wanted` as the rules allow: the middle of
+/// pushing everything right and pushing everything left.
+fn project(rules: Rules, wanted: Vec<u64>, mut at: Vec<u64>) {
+    let low = wanted.clone()
+    let high = wanted.clone()
+    for s in 0..rules.sorted.len() {
+        let v = rules.sorted[s]
+        for k in 0..rules.out[v].len() {
+            let w = rules.out[v][k].0
+            low[w] = std.num.max(low[w], low[v] + rules.out[v][k].1)
+        }
+    }
+    let s = rules.sorted.len()
+    while s > 0 {
+        s -= 1
+        let v = rules.sorted[s]
+        for k in 0..rules.out[v].len() {
+            let w = rules.out[v][k].0
+            high[v] = std.num.min(high[v], high[w] - rules.out[v][k].1)
+        }
+    }
+    for v in 0..at.len() { at[v] = (low[v] + high[v]) / 2 }
+}
+
+/// Like `align`, for charts with subgraphs.
+fn align_groups(g: Graph, links: Links, layers: Vec<Vec<u64>>) -> Vec<u64> {
+    let r = rules(g, layers)
+    let n = g.nodes.len()
+    let total = n + 2 * g.groups.len()
+    let at = Vec.filled<u64>(total, 1000000)
+    for s in 0..r.sorted.len() {
+        let v = r.sorted[s]
+        for k in 0..r.out[v].len() {
+            let w = r.out[v][k].0
+            at[w] = std.num.max(at[w], at[v] + r.out[v][k].1)
+        }
+    }
+    let ranks = layers.len()
+    for round in 0..14 {
+        let down = round % 2 == 0
+        for step in 0..ranks {
+            let rank = if down { step } else { ranks - 1 - step }
+            let wanted = at.clone()
+            for k in 0..layers[rank].len() {
+                let i = layers[rank][k]
+                let both = round >= 12
+                let sum: u64 = 0
+                let weight: u64 = 0
+                if both || down {
+                    for m in 0..links.up[i].len() {
+                        let j = links.up[i][m]
+                        let p = pull(g, j, i)
+                        sum += at[j] * p
+                        weight += p
+                    }
+                }
+                if both || !down {
+                    for m in 0..links.down[i].len() {
+                        let j = links.down[i][m]
+                        let p = pull(g, i, j)
+                        sum += at[j] * p
+                        weight += p
+                    }
+                }
+                if weight > 0 { wanted[i] = sum / weight }
+            }
+            let lead: u64 = if g.horizontal { PAD + TITLE } else { PAD }
+            for c in 0..g.groups.len() {
+                wanted[n + 2 * c] = NONE
+                wanted[n + 2 * c + 1] = 0
+            }
+            let c = g.groups.len()
+            while c > 0 {
+                c -= 1
+                let p = g.groups[c].parent
+                for i in 0..n {
+                    if g.nodes[i].group != c { continue }
+                    let half = cross_size(g, i) / 2
+                    wanted[n + 2 * c] = std.num.min(wanted[n + 2 * c], wanted[i] - half - lead)
+                    wanted[n + 2 * c + 1] = std.num.max(wanted[n + 2 * c + 1], wanted[i] + half + PAD)
+                }
+                if p != NONE && wanted[n + 2 * c] != NONE {
+                    wanted[n + 2 * p] = std.num.min(wanted[n + 2 * p], wanted[n + 2 * c] - lead)
+                    wanted[n + 2 * p + 1] = std.num.max(wanted[n + 2 * p + 1], wanted[n + 2 * c + 1] + PAD)
+                }
+            }
+            for c in 0..g.groups.len() {
+                if wanted[n + 2 * c] == NONE {
+                    wanted[n + 2 * c] = at[n + 2 * c]
+                    wanted[n + 2 * c + 1] = at[n + 2 * c + 1]
+                }
+            }
+            project(r, wanted, mut at)
+        }
+    }
+    // Shrink each box around its contents: right sides first, then left sides.
+    for s in 0..r.sorted.len() {
+        let v = r.sorted[s]
+        if v < n || (v - n) % 2 == 0 { continue }
+        let need: u64 = 0
+        for u in 0..total {
+            for k in 0..r.out[u].len() {
+                if r.out[u][k].0 == v { need = std.num.max(need, at[u] + r.out[u][k].1) }
+            }
+        }
+        if need > 0 { at[v] = need }
+    }
+    let s = r.sorted.len()
+    while s > 0 {
+        s -= 1
+        let v = r.sorted[s]
+        if v < n || (v - n) % 2 == 1 { continue }
+        let room: u64 = NONE
+        for k in 0..r.out[v].len() { room = std.num.min(room, at[r.out[v][k].0] - r.out[v][k].1) }
+        if room != NONE { at[v] = room }
+    }
+    at
+}
+
+/// Places node centres. Returns the canvas size.
+pub fn layout(mut g: Graph) -> (u64, u64) {
+    assign_ranks(mut g)
+    assign_sizes(mut g)
+    add_lanes(mut g)
+    fill_groups(mut g)
+
+    let ranks: u64 = 0
+    for i in 0..g.nodes.len() { ranks = std.num.max(ranks, g.nodes[i].rank + 1) }
+
+    let gap_main: u64 = 64
+    let margin: u64 = 32
+    let links = link(g, ranks)
+    let layers = order(g, links, ranks)
+    let grouped = g.groups.len() > 0
+    if grouped { gather(g, mut layers) }
+    let centres = if grouped { align_groups(g, links, layers) } else { align(g, links, layers) }
+
+    // Room along the reading direction for the borders and titles of subgraphs.
+    let n = g.nodes.len()
+    let first = Vec.filled<u64>(g.groups.len(), NONE)
+    let last = Vec.filled<u64>(g.groups.len(), 0)
+    let opening = Vec.filled<u64>(g.groups.len(), 0)
+    let closing = Vec.filled<u64>(g.groups.len(), 0)
+    let head: u64 = if g.horizontal { PAD } else { PAD + TITLE }
+    let c = g.groups.len()
+    while c > 0 {
+        c -= 1
+        for i in 0..n {
+            if !inside(g, g.nodes[i].group, c) { continue }
+            first[c] = std.num.min(first[c], g.nodes[i].rank)
+            last[c] = std.num.max(last[c], g.nodes[i].rank)
+        }
+        let above: u64 = 0
+        let below: u64 = 0
+        for d in c + 1..g.groups.len() {
+            if g.groups[d].parent != c || first[d] == NONE { continue }
+            if first[d] == first[c] { above = std.num.max(above, opening[d]) }
+            if last[d] == last[c] { below = std.num.max(below, closing[d]) }
+        }
+        opening[c] = head + above
+        closing[c] = PAD + below
+    }
+    let before_rank = Vec.filled<u64>(ranks, 0)
+    let after_rank = Vec.filled<u64>(ranks, 0)
+    for c in 0..g.groups.len() {
+        if first[c] == NONE { continue }
+        before_rank[first[c]] = std.num.max(before_rank[first[c]], opening[c])
+        after_rank[last[c]] = std.num.max(after_rank[last[c]], closing[c])
+    }
+
+    let left: u64 = 2000000
+    let right: u64 = 0
+    for i in 0..g.nodes.len() {
+        left = std.num.min(left, centres[i] - cross_size(g, i) / 2)
+        right = std.num.max(right, centres[i] + (cross_size(g, i) + 1) / 2)
+    }
+    for c in 0..g.groups.len() {
+        if first[c] == NONE { continue }
+        left = std.num.min(left, centres[n + 2 * c])
+        right = std.num.max(right, centres[n + 2 * c + 1])
+    }
+
+    // Across the page a label lies along its link, so that gap has to fit it.
+    let gaps = Vec.filled<u64>(ranks, gap_main)
+    if g.horizontal {
+        for e in 0..g.edges.len() {
+            let n = g.edges[e].chain.len()
+            if g.edges[e].label.is_empty() || n < 2 { continue }
+            let s = if g.edges[e].back { n - 1 } else { 1 }
+            let r = g.nodes[g.edges[e].chain[s - 1]].rank
+            gaps[r] = std.num.max(gaps[r], label_width(g, g.edges[e].label, g.size) + 48)
+        }
+    }
+
+    let main = margin
+    for r in 0..ranks {
+        main += before_rank[r]
+        let thick: u64 = 0
+        for k in 0..layers[r].len() {
+            let i = layers[r][k]
+            thick = std.num.max(thick, if g.horizontal { g.nodes[i].w } else { g.nodes[i].h })
+        }
+        for k in 0..layers[r].len() {
+            let i = layers[r][k]
+            let cross = centres[i] - left + margin
+            g.nodes[i].lo = main
+            g.nodes[i].hi = main + thick
+            g.nodes[i].x = if g.horizontal { main + thick / 2 } else { cross }
+            g.nodes[i].y = if g.horizontal { cross } else { main + thick / 2 }
+        }
+        main += thick + after_rank[r] + gaps[r]
+    }
+
+    for c in 0..g.groups.len() {
+        if first[c] == NONE { continue }
+        let start: u64 = 0
+        let end: u64 = 0
+        for k in 0..layers[first[c]].len() { start = g.nodes[layers[first[c]][k]].lo - opening[c] }
+        for k in 0..layers[last[c]].len() { end = g.nodes[layers[last[c]][k]].hi + closing[c] }
+        let near = centres[n + 2 * c] - left + margin
+        let far = centres[n + 2 * c + 1] - left + margin
+        g.groups[c].x0 = if g.horizontal { start } else { near }
+        g.groups[c].x1 = if g.horizontal { end } else { far }
+        g.groups[c].y0 = if g.horizontal { near } else { start }
+        g.groups[c].y1 = if g.horizontal { far } else { end }
+    }
+
+    let along = if ranks == 0 { margin * 2 } else { main - gap_main + margin }
+    let across = if ranks == 0 { margin * 2 } else { right - left + margin * 2 }
+    if g.horizontal { (along, across) } else { (across, along) }
+}

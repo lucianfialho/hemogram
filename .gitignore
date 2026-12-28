@@ -1,0 +1,12 @@
+.blood/
+*.exe
+*.dll
+*.pdb
+*.lib
+*.exp
+*.o
+*.obj
+/hemogram
+/playground/mermaid.wasm
+/playground/index.html
+/playground/vendor/

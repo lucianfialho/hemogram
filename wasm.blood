@@ -1,0 +1,21 @@
+namespace hemogram
+
+/// Writes the SVG (or an error message) to `out` and returns its length in bytes.
+/// When `out` is too small nothing is written and the length asks for more room.
+@export("render_svg")
+pub fn render_svg(src: [u8], mut out: [u8]) -> u32 {
+    let result: str = ""
+    match try std.text.from_utf8_slice(src) {
+        .Ok(text) => {
+            match try render(text) {
+                .Ok(svg) => result.push(svg),
+                .Err(.Bad { line }) => result.push("error: unsupported syntax on line $line"),
+            }
+        },
+        .Err(_) => result.push("error: input is not UTF-8"),
+    }
+    if result.len() <= out.len() {
+        for i in 0..result.len() { out[i] = result.byte(i) }
+    }
+    result.len().to_u32()
+}
