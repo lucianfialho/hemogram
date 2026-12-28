@@ -6,7 +6,7 @@
 
 <a href="docs/demo.mp4"><img src="docs/demo.gif" alt="hemogram: flowchart text turning into a diagram, and a 200-node chart timed against Mermaid" width="960"></a>
 
-[Watch with sound](docs/demo.mp4) · [Quick start](#quick-start) · [What it supports](#what-it-supports) · [About the numbers](#about-the-numbers)
+**[Try it in your browser](https://lucianfialho.github.io/hemogram/)** · [Watch with sound](docs/demo.mp4) · [Quick start](#quick-start) · [What it supports](#what-it-supports) · [About the numbers](#about-the-numbers)
 
 </div>
 
