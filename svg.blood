@@ -22,8 +22,14 @@ fn draw_label(mut out: str, x: u64, y: u64, label: str, size: u64, attrs: str) {
 }
 
 /// Edges are computed on (main, cross) axes: main follows the reading direction.
+/// `BT` and `RL` are the same layout mirrored along the main axis.
+fn along(g: Graph, main: u64) -> u64 {
+    if g.reversed { g.span - main } else { main }
+}
+
 fn point(g: Graph, main: u64, cross: u64) -> str {
-    if g.horizontal { "$main,$cross" } else { "$cross,$main" }
+    let m = along(g, main)
+    if g.horizontal { "$m,$cross" } else { "$cross,$m" }
 }
 
 fn centre(g: Graph, i: u64) -> (u64, u64) {
@@ -56,71 +62,133 @@ fn draw_tip(mut out: str, g: Graph, at: (u64, u64), upward: bool, tip: Tip) {
     if tip == .Arrow {
         out.push("<polygon class=\"head\" points=\"${point(g, at.0, at.1)} ${point(g, base, at.1 - 5)} ${point(g, base, at.1 + 5)}\" fill=\"#e5383b\"/>\n")
     } else if tip == .Circle {
-        let x = if g.horizontal { mid } else { at.1 }
-        let y = if g.horizontal { at.1 } else { mid }
+        let x = if g.horizontal { along(g, mid) } else { at.1 }
+        let y = if g.horizontal { at.1 } else { along(g, mid) }
         out.push("<circle class=\"head\" cx=\"$x\" cy=\"$y\" r=\"5\" fill=\"#e5383b\"/>\n")
     } else {
         out.push("<path class=\"cross\" d=\"M ${point(g, at.0, at.1 - 5)} L ${point(g, base, at.1 + 5)} M ${point(g, at.0, at.1 + 5)} L ${point(g, base, at.1 - 5)}\" stroke=\"#e5383b\" stroke-width=\"2\"/>\n")
     }
 }
 
+fn pen(stroke: Stroke) -> str {
+    if stroke == .Dotted {
+        "stroke-width=\"1.5\" stroke-dasharray=\"3 4\""
+    } else if stroke == .Thick {
+        "stroke-width=\"3.5\""
+    } else {
+        "stroke-width=\"1.5\""
+    }
+}
+
+fn draw_tag(mut out: str, g: Graph, e: u64, x: u64, y: u64) {
+    let w = block_width(g, g.edges[e].label, g.size) + 16
+    let h = line_count(g.edges[e].label) * (g.size + 4) + 6
+    out.push("<rect class=\"tag\" x=\"${x - w / 2}\" y=\"${y - h / 2}\" width=\"$w\" height=\"$h\" fill=\"#140709\"/>\n")
+    draw_label(mut out, x, y + 5, g.edges[e].label, g.size, "")
+}
+
+/// A link from a node to itself.
+fn draw_loop(mut out: str, g: Graph, e: u64) {
+    let i = g.edges[e].from
+    let c = centre(g, i)
+    let main = c.0
+    let side = c.1 + (if g.horizontal { g.nodes[i].h } else { g.nodes[i].w }) / 2
+    let d = "M ${point(g, main - 10, side)} C ${point(g, main - 22, side + 36)} ${point(g, main + 22, side + 36)} ${point(g, main + 10, side)}"
+    out.push("<path class=\"edge\" d=\"$d\" fill=\"none\" stroke=\"#b5565c\" ${pen(g.edges[e].stroke)}/>\n")
+    if g.edges[e].tip != .None {
+        out.push("<polygon class=\"head\" points=\"${point(g, main + 10, side)} ${point(g, main + 19, side + 4)} ${point(g, main + 11, side + 11)}\" fill=\"#e5383b\"/>\n")
+    }
+    if !g.edges[e].label.is_empty() {
+        let half = (if g.horizontal { line_count(g.edges[e].label) * (g.size + 4) } else { block_width(g, g.edges[e].label, g.size) + 16 }) / 2
+        let at = side + 30 + half
+        let x = if g.horizontal { along(g, main) } else { at }
+        let y = if g.horizontal { at } else { along(g, main) }
+        draw_tag(mut out, g, e, x, y)
+    }
+}
+
+/// Where a subgraph starts and ends along the reading direction, before mirroring.
+fn border(g: Graph, c: u64, last: bool) -> u64 {
+    if g.horizontal {
+        if last { g.groups[c].x1 } else { g.groups[c].x0 }
+    } else {
+        if last { g.groups[c].y1 } else { g.groups[c].y0 }
+    }
+}
+
+/// The centre of a subgraph across the reading direction.
+fn middle(g: Graph, c: u64) -> u64 {
+    if g.horizontal { (g.groups[c].y0 + g.groups[c].y1) / 2 } else { (g.groups[c].x0 + g.groups[c].x1) / 2 }
+}
+
 fn draw_edge(mut out: str, g: Graph, e: u64) {
+    if g.edges[e].stroke == .Invisible { return }
     let back = g.edges[e].back
     let n = g.edges[e].chain.len()
     let top = g.edges[e].chain[0]
     let bottom = g.edges[e].chain[n - 1]
-    if top == bottom { return }
+    if top == bottom {
+        draw_loop(mut out, g, e)
+        return
+    }
     let start = port(g, top, true, back)
     let end = port(g, bottom, false, back)
+    // A link naming a subgraph stops at its border.
+    let upper = if back { g.edges[e].to_group } else { g.edges[e].from_group }
+    let lower = if back { g.edges[e].from_group } else { g.edges[e].to_group }
+    if upper != NONE {
+        start.0 = border(g, upper, true)
+        start.1 = middle(g, upper)
+    }
+    if lower != NONE {
+        end.0 = border(g, lower, false)
+        end.1 = middle(g, lower)
+    }
     // A circle or cross ending would hide under an arrow arriving at the same spot.
     if g.edges[e].tip == .Circle || g.edges[e].tip == .Cross {
         let shift = (if g.horizontal { g.nodes[bottom].h } else { g.nodes[bottom].w }) / 4
         if back { start.1 -= shift } else { end.1 += shift }
     }
-    // The label sits next to the node the edge leaves from.
-    let labelled = if back { n - 1 } else { 1 }
 
     let d: str = "M "
     d.push(point(g, start.0, start.1))
     let cross = start.1
+    let leave = start.0
     let lx: u64 = 0
     let ly: u64 = 0
+    let segments: u64 = 0
+    // The label sits next to the node the edge leaves from.
     for s in 1..n {
-        let above = g.edges[e].chain[s - 1]
         let node = g.edges[e].chain[s]
-        let next = if s == n - 1 { end.1 } else { centre(g, node).1 }
-        let leave = g.nodes[above].hi
-        let enter = g.nodes[node].lo
-        let mid = (leave + enter) / 2
-        d.push(" L ${point(g, leave, cross)} C ${point(g, mid, cross)} ${point(g, mid, next)} ${point(g, enter, next)}")
-        if s == labelled {
+        let last = s == n - 1
+        // Lanes still inside the subgraph the link starts or ends at are skipped.
+        if !last && ((upper != NONE && g.nodes[node].lo <= start.0) || (lower != NONE && g.nodes[node].hi >= end.0)) { continue }
+        let next = if last { end.1 } else { centre(g, node).1 }
+        let enter = if last { end.0 } else { g.nodes[node].lo }
+        let from = if segments == 0 && upper == NONE { g.nodes[top].hi } else { leave }
+        let to = if last && lower == NONE { g.nodes[bottom].lo } else { enter }
+        let mid = (from + to) / 2
+        d.push(" L ${point(g, from, cross)} C ${point(g, mid, cross)} ${point(g, mid, next)} ${point(g, to, next)}")
+        if segments == 0 || (back && last) {
             let across = (cross + next) / 2
-            lx = if g.horizontal { mid } else { across }
-            ly = if g.horizontal { across } else { mid }
+            lx = if g.horizontal { along(g, mid) } else { across }
+            ly = if g.horizontal { across } else { along(g, mid) }
         }
-        if s < n - 1 { d.push(" L ${point(g, g.nodes[node].hi, next)}") }
+        segments += 1
+        if !last {
+            d.push(" L ${point(g, g.nodes[node].hi, next)}")
+            leave = g.nodes[node].hi
+        }
         cross = next
     }
     d.push(" L ${point(g, end.0, end.1)}")
-    let pen: str = if g.edges[e].stroke == .Dotted {
-        "stroke-width=\"1.5\" stroke-dasharray=\"3 4\""
-    } else if g.edges[e].stroke == .Thick {
-        "stroke-width=\"3.5\""
-    } else {
-        "stroke-width=\"1.5\""
-    }
-    out.push("<path class=\"edge\" d=\"$d\" fill=\"none\" stroke=\"#b5565c\" $pen/>\n")
+    out.push("<path class=\"edge\" d=\"$d\" fill=\"none\" stroke=\"#b5565c\" ${pen(g.edges[e].stroke)}/>\n")
 
     // `start` is the upper end of the path and `end` the lower one.
     draw_tip(mut out, g, if back { start } else { end }, back, g.edges[e].tip)
     draw_tip(mut out, g, if back { end } else { start }, !back, g.edges[e].tail)
 
-    if !g.edges[e].label.is_empty() {
-        let w = block_width(g, g.edges[e].label, g.size) + 16
-        let h = line_count(g.edges[e].label) * (g.size + 4) + 6
-        out.push("<rect class=\"tag\" x=\"${lx - w / 2}\" y=\"${ly - h / 2}\" width=\"$w\" height=\"$h\" fill=\"#140709\"/>\n")
-        draw_label(mut out, lx, ly + 5, g.edges[e].label, g.size, "")
-    }
+    if !g.edges[e].label.is_empty() { draw_tag(mut out, g, e, lx, ly) }
 }
 
 /// ` style="..."` when the chart asked for one; it beats both the theme and the page's CSS.
@@ -133,8 +201,8 @@ fn polygon(mut out: str, points: str, paint: str) {
 }
 
 fn draw_node(mut out: str, g: Graph, i: u64) {
-    let x = g.nodes[i].x
-    let y = g.nodes[i].y
+    let x = if g.horizontal { along(g, g.nodes[i].x) } else { g.nodes[i].x }
+    let y = if g.horizontal { g.nodes[i].y } else { along(g, g.nodes[i].y) }
     let hw = g.nodes[i].w / 2
     let hh = g.nodes[i].h / 2
     let shape = g.nodes[i].shape
@@ -145,7 +213,21 @@ fn draw_node(mut out: str, g: Graph, i: u64) {
     let own = styled(g.nodes[i].style)
     let paint = "fill=\"#3a0c11\" stroke=\"#e5383b\" stroke-width=\"1.5\"$own"
     let text_y = y + 5
-    if shape == .Circle || shape == .DoubleCircle {
+    if shape == .Frame {
+        let p = g.nodes[i].part
+        draw_box(mut out, l, t, r, b, g.parts[p].style, g.nodes[i].label)
+        let inner = g.parts[p].graph.width()
+        out.push("<g transform=\"translate(${x - inner / 2},${t + 24})\">\n")
+        draw_chart(mut out, g.parts[p].graph)
+        out.push("</g>\n")
+        return
+    }
+    if shape == .Triangle { text_y += 14 }
+    if shape == .FlippedTriangle { text_y -= 14 }
+    if shape == .Document || shape == .LinedDocument || shape == .TaggedDocument { text_y -= 6 }
+    if draw_named(mut out, shape, l, t, r, b, paint, g.horizontal) {
+        if is_mark(shape) { return }
+    } else if shape == .Circle || shape == .DoubleCircle {
         out.push("<circle class=\"node\" cx=\"$x\" cy=\"$y\" r=\"$hw\" $paint/>\n")
         if shape == .DoubleCircle { out.push("<circle class=\"node\" cx=\"$x\" cy=\"$y\" r=\"${hw - 5}\" $paint/>\n") }
     } else if shape == .Diamond {
@@ -179,6 +261,14 @@ fn draw_node(mut out: str, g: Graph, i: u64) {
     draw_label(mut out, x, text_y, g.nodes[i].label, size, ink)
 }
 
+fn draw_box(mut out: str, x0: u64, y0: u64, x1: u64, y1: u64, style: str, name: str) {
+    // A chosen fill is kept translucent, so it does not swallow the edges and titles.
+    let own: str = if style.is_empty() { "" } else { " style=\"${style}fill-opacity:.25\"" }
+    out.push("<rect class=\"group\" x=\"$x0\" y=\"$y0\" width=\"${x1 - x0}\" height=\"${y1 - y0}\" rx=\"6\" fill=\"#220a0e\" stroke=\"#8a2a31\" stroke-dasharray=\"6 4\"$own/>\n")
+    let title = escape(name)
+    out.push("<text x=\"${x0 + 20}\" y=\"${y0 + 28}\" text-anchor=\"start\" fill=\"#f2a3a7\" class=\"title\">$title</text>\n")
+}
+
 /// Outer subgraphs come first in the list, so inner ones are painted over them.
 fn draw_group(mut out: str, g: Graph, c: u64) {
     let x0 = g.groups[c].x0
@@ -186,11 +276,21 @@ fn draw_group(mut out: str, g: Graph, c: u64) {
     let x1 = g.groups[c].x1
     let y1 = g.groups[c].y1
     if x1 <= x0 || y1 <= y0 { return }
-    // A chosen fill is kept translucent, so it does not swallow the edges and titles.
-    let own: str = if g.groups[c].style.is_empty() { "" } else { " style=\"${g.groups[c].style}fill-opacity:.25\"" }
-    out.push("<rect class=\"group\" x=\"$x0\" y=\"$y0\" width=\"${x1 - x0}\" height=\"${y1 - y0}\" rx=\"6\" fill=\"#220a0e\" stroke=\"#8a2a31\" stroke-dasharray=\"6 4\"$own/>\n")
-    let title = escape(g.groups[c].title)
-    out.push("<text x=\"${x0 + 20}\" y=\"${y0 + 28}\" text-anchor=\"start\" fill=\"#f2a3a7\" class=\"title\">$title</text>\n")
+    if g.reversed && g.horizontal {
+        draw_box(mut out, g.span - x1, y0, g.span - x0, y1, g.groups[c].style, g.groups[c].title)
+    } else if g.reversed {
+        draw_box(mut out, x0, g.span - y1, x1, g.span - y0, g.groups[c].style, g.groups[c].title)
+    } else {
+        draw_box(mut out, x0, y0, x1, y1, g.groups[c].style, g.groups[c].title)
+    }
+}
+
+fn draw_chart(mut out: str, g: Graph) {
+    for c in 0..g.groups.len() { draw_group(mut out, g, c) }
+    for e in 0..g.edges.len() { draw_edge(mut out, g, e) }
+    for i in 0..g.nodes.len() {
+        if g.nodes[i].shape != .Dummy { draw_node(mut out, g, i) }
+    }
 }
 
 pub fn to_svg(g: Graph, width: u64, height: u64) -> str {
@@ -198,13 +298,16 @@ pub fn to_svg(g: Graph, width: u64, height: u64) -> str {
     // A style, not attributes: the chosen font has to beat the page's CSS too.
     let family: str = if g.font.is_empty() { "" } else { "font-family:${g.font};" }
     let chosen: str = if g.font.is_empty() && g.size == 14 { "" } else { " style=\"${family}font-size:${g.size}px\"" }
-    out.push("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"$width\" height=\"$height\" viewBox=\"0 0 $width $height\" font-family=\"sans-serif\" font-size=\"14\" text-anchor=\"middle\" fill=\"#fbeaea\"$chosen>\n")
-    out.push("<rect class=\"bg\" width=\"$width\" height=\"$height\" fill=\"#140709\"/>\n")
-    for c in 0..g.groups.len() { draw_group(mut out, g, c) }
-    for e in 0..g.edges.len() { draw_edge(mut out, g, e) }
-    for i in 0..g.nodes.len() {
-        if g.nodes[i].shape != .Dummy { draw_node(mut out, g, i) }
+    let head: u64 = if g.title.is_empty() { 0 } else { g.size + 24 }
+    let wide = if g.title.is_empty() { width } else { std.num.max(width, block_width(g, g.title, g.size) + 64) }
+    let tall = height + head
+    out.push("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"$wide\" height=\"$tall\" viewBox=\"0 0 $wide $tall\" font-family=\"sans-serif\" font-size=\"14\" text-anchor=\"middle\" fill=\"#fbeaea\"$chosen>\n")
+    out.push("<rect class=\"bg\" width=\"$wide\" height=\"$tall\" fill=\"#140709\"/>\n")
+    if head > 0 {
+        out.push("<text x=\"${wide / 2}\" y=\"${g.size + 16}\" class=\"title\">${escape(g.title)}</text>\n<g transform=\"translate(0,$head)\">\n")
     }
+    draw_chart(mut out, g)
+    if head > 0 { out.push("</g>\n") }
     out.push("</svg>\n")
     out
 }

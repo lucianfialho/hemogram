@@ -1,0 +1,33 @@
+namespace offm
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    let args = std.os.args()
+    let text: str = std.sys.Fs.read_text(args[0])?
+    match try draw(text) {
+        .Ok(out) => {
+            std.sys.Stdio.write_out(out)?
+            0
+        },
+        .Err(_) => 1,
+    }
+}
+
+fn draw(text: str) -> str fails { mermaid.Error } {
+    let style = mermaid.Style.light()
+    let scene = mermaid.layout(mermaid.parse(text)?, style)?
+    let out: str = ""
+    out.push(mermaid.to_svg(scene, style))
+    out.push("\n@@GEO\n")
+    for i in 0..scene.nodes.len() {
+        let r = scene.nodes[i].rect
+        out.push("N ${r.x} ${r.y} ${r.w} ${r.h}\n")
+    }
+    for e in 0..scene.edges.len() {
+        out.push("E")
+        for p in 0..scene.edges[e].waypoints.len() {
+            out.push(" ${scene.edges[e].waypoints[p].x} ${scene.edges[e].waypoints[p].y}")
+        }
+        out.push("\n")
+    }
+    out
+}

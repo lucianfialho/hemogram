@@ -1,35 +1,33 @@
 namespace hemogram
 
-/// Whether a path of edges leads from `from` to `to`.
-fn reaches(g: Graph, from: u64, to: u64) -> bool {
-    let seen = Vec.filled<bool>(g.nodes.len(), false)
-    let todo = Vec.new<u64>()
-    todo.push(from)
-    seen[from] = true
-    let i = 0
-    while i < todo.len() {
-        let u = todo[i]
-        if u == to { return true }
-        for e in 0..g.edges.len() {
-            if g.edges[e].from != u { continue }
-            let v = g.edges[e].to
-            if !seen[v] {
-                seen[v] = true
-                todo.push(v)
-            }
+/// Depth-first walk in the order things were written. An edge that returns to a
+/// node still on the path closes a cycle, so it is the one drawn backwards.
+fn find_back(mut g: Graph, u: u64, mut state: Vec<u64>) {
+    state[u] = 1
+    for e in 0..g.edges.len() {
+        if g.edges[e].from != u { continue }
+        let v = g.edges[e].to
+        if state[v] == 1 {
+            g.edges[e].back = true
+        } else if state[v] == 0 {
+            find_back(mut g, v, mut state)
         }
-        i += 1
     }
-    false
+    state[u] = 2
 }
 
-/// An edge is drawn backwards when it closes a cycle and points to a node the
-/// source named earlier. The other edges cannot form a cycle among themselves.
+/// Walks from the nodes nothing points at first, so a chart starts where its reader does.
 fn mark_back(mut g: Graph) {
+    let fed = Vec.filled<bool>(g.nodes.len(), false)
     for e in 0..g.edges.len() {
-        let from = g.edges[e].from
-        let to = g.edges[e].to
-        if to <= from && reaches(g, to, from) { g.edges[e].back = true }
+        if g.edges[e].from != g.edges[e].to { fed[g.edges[e].to] = true }
+    }
+    let state = Vec.filled<u64>(g.nodes.len(), 0)
+    for u in 0..g.nodes.len() {
+        if !fed[u] && state[u] == 0 { find_back(mut g, u, mut state) }
+    }
+    for u in 0..g.nodes.len() {
+        if state[u] == 0 { find_back(mut g, u, mut state) }
     }
 }
 
@@ -58,7 +56,7 @@ fn assign_ranks(mut g: Graph) {
         for e in 0..g.edges.len() {
             if g.edges[e].from != u || g.edges[e].back { continue }
             let v = g.edges[e].to
-            g.nodes[v].rank = std.num.max(g.nodes[v].rank, g.nodes[u].rank + 1)
+            g.nodes[v].rank = std.num.max(g.nodes[v].rank, g.nodes[u].rank + g.edges[e].len)
         }
     }
 }
@@ -120,6 +118,23 @@ fn assign_sizes(mut g: Graph) {
         } else if shape == .Lean || shape == .LeanBack || shape == .Trapezoid || shape == .TrapezoidUp {
             w += 32
         }
+        let extra = room(shape)
+        w += extra.0
+        h += extra.1
+        if shape == .Fork {
+            // The bar lies across the reading direction.
+            w = if g.horizontal { 12 } else { 72 }
+            h = if g.horizontal { 72 } else { 12 }
+        } else if is_mark(shape) {
+            w = 32
+            h = 32
+        }
+        if shape == .Frame {
+            // Already laid out: the room its own chart needs, plus the title.
+            let p = g.nodes[i].part
+            w = std.num.max(g.parts[p].graph.width(), block_width(g, g.nodes[i].label, g.size) + PAD * 2)
+            h = g.parts[p].graph.height() + TITLE
+        }
         g.nodes[i].w = w
         g.nodes[i].h = h
     }
@@ -159,6 +174,7 @@ fn link(g: Graph, ranks: u64) -> Links {
         for s in 1..g.edges[e].chain.len() {
             let above = g.edges[e].chain[s - 1]
             let below = g.edges[e].chain[s]
+            if above == below { continue }
             links.up[below].push(above)
             links.down[above].push(below)
             links.gaps[g.nodes[above].rank].push((above, below))
@@ -245,7 +261,7 @@ fn cross_size(g: Graph, i: u64) -> u64 {
 
 /// Least distance between the centres of two neighbours in a rank.
 fn apart(g: Graph, a: u64, b: u64) -> u64 {
-    (cross_size(g, a) + cross_size(g, b)) / 2 + SIBLING
+    (cross_size(g, a) + cross_size(g, b)) / 2 + SIBLING + g.nodes[a].loop_room
 }
 
 /// Lane-to-lane segments pull hardest, so long edges run straight.
@@ -350,6 +366,7 @@ fn align(g: Graph, links: Links, layers: Vec<Vec<u64>>) -> Vec<u64> {
 const SIBLING: u64 = 32
 const PAD: u64 = 24
 const TITLE: u64 = 24
+const LOOP: u64 = 40
 
 fn inside(g: Graph, group: u64, outer: u64) -> bool {
     let c = group
@@ -481,6 +498,7 @@ fn rules(g: Graph, layers: Vec<Vec<u64>>) -> Rules {
             let from = if ga == NONE { a } else { n + 2 * ga + 1 }
             let to = if gb == NONE { b } else { n + 2 * gb }
             let d: u64 = SIBLING
+            if ga == NONE { d += g.nodes[a].loop_room }
             if ga == NONE { d += cross_size(g, a) / 2 }
             if gb == NONE { d += cross_size(g, b) / 2 }
             out[from].push((to, d))
@@ -627,8 +645,24 @@ fn align_groups(g: Graph, links: Links, layers: Vec<Vec<u64>>) -> Vec<u64> {
     at
 }
 
+/// A link from a node to itself loops on one side and needs room there.
+fn make_room(mut g: Graph) {
+    for e in 0..g.edges.len() {
+        let i = g.edges[e].from
+        if i != g.edges[e].to || g.edges[e].stroke == .Invisible { continue }
+        let text = if g.edges[e].label.is_empty() { 0 } else if g.horizontal { line_count(g.edges[e].label) * (g.size + 4) } else { block_width(g, g.edges[e].label, g.size) + 16 }
+        g.nodes[i].loop_room = std.num.max(g.nodes[i].loop_room, LOOP + text)
+    }
+}
+
+fn Graph.width(g: Graph) -> u64 { if g.horizontal { g.span } else { g.breadth } }
+
+fn Graph.height(g: Graph) -> u64 { if g.horizontal { g.breadth } else { g.span } }
+
 /// Places node centres. Returns the canvas size.
 pub fn layout(mut g: Graph) -> (u64, u64) {
+    for p in 0..g.parts.len() { layout(mut g.parts[p].graph) }
+    make_room(mut g)
     assign_ranks(mut g)
     assign_sizes(mut g)
     add_lanes(mut g)
@@ -651,7 +685,9 @@ pub fn layout(mut g: Graph) -> (u64, u64) {
     let last = Vec.filled<u64>(g.groups.len(), 0)
     let opening = Vec.filled<u64>(g.groups.len(), 0)
     let closing = Vec.filled<u64>(g.groups.len(), 0)
-    let head: u64 = if g.horizontal { PAD } else { PAD + TITLE }
+    // Drawn bottom-up, the end of a subgraph is where its title ends up.
+    let head: u64 = if g.horizontal || g.reversed { PAD } else { PAD + TITLE }
+    let foot: u64 = if g.reversed && !g.horizontal { PAD + TITLE } else { PAD }
     let c = g.groups.len()
     while c > 0 {
         c -= 1
@@ -668,7 +704,7 @@ pub fn layout(mut g: Graph) -> (u64, u64) {
             if last[d] == last[c] { below = std.num.max(below, closing[d]) }
         }
         opening[c] = head + above
-        closing[c] = PAD + below
+        closing[c] = foot + below
     }
     let before_rank = Vec.filled<u64>(ranks, 0)
     let after_rank = Vec.filled<u64>(ranks, 0)
@@ -682,7 +718,7 @@ pub fn layout(mut g: Graph) -> (u64, u64) {
     let right: u64 = 0
     for i in 0..g.nodes.len() {
         left = std.num.min(left, centres[i] - cross_size(g, i) / 2)
-        right = std.num.max(right, centres[i] + (cross_size(g, i) + 1) / 2)
+        right = std.num.max(right, centres[i] + (cross_size(g, i) + 1) / 2 + g.nodes[i].loop_room)
     }
     for c in 0..g.groups.len() {
         if first[c] == NONE { continue }
@@ -737,5 +773,7 @@ pub fn layout(mut g: Graph) -> (u64, u64) {
 
     let along = if ranks == 0 { margin * 2 } else { main - gap_main + margin }
     let across = if ranks == 0 { margin * 2 } else { right - left + margin * 2 }
-    if g.horizontal { (along, across) } else { (across, along) }
+    g.span = along
+    g.breadth = across
+    (g.width(), g.height())
 }

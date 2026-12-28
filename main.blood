@@ -48,7 +48,7 @@ test "escapes markup in labels" {
 
 test "rejects what it does not support" {
     assert (try parse("sequenceDiagram")).is_err()
-    assert (try parse("graph TD; A~~~B")).is_err()
+    assert (try parse("graph TD; A<=>B")).is_err()
 }
 
 test "an edge that skips ranks gets a lane" {
@@ -132,7 +132,7 @@ test "takes fonts from init and classDef, and measured widths" {
 test "leaves room for a label between two columns" {
     let g = parse("graph LR\n A -->|a label much longer than the usual gap| B")?
     layout(mut g)
-    assert g.nodes[1].lo - g.nodes[0].hi > label_width(g, g.edges[0].label, 14)
+    assert g.nodes[1].lo - g.nodes[0].hi > block_width(g, g.edges[0].label, 14)
 }
 
 test "takes hyphens inside an id but not from a link" {
@@ -150,8 +150,8 @@ test "breaks a label at <br/> and grows the box" {
     assert g.nodes[0].h == g.nodes[1].h + 36
 }
 
-test "refuses a link to a subgraph and an unclosed one" {
-    assert (try parse("graph TD\n subgraph s\n A\n end\n B-->s")).is_err()
+test "refuses a subgraph linked to its own member, and an unclosed one" {
+    assert (try parse("graph TD\n subgraph s\n A\n end\n A-->s")).is_err()
     assert (try parse("graph TD\n subgraph s\n A")).is_err()
 }
 
@@ -167,4 +167,113 @@ test "an edge to an earlier node with no cycle still points down" {
     layout(mut g)
     assert !g.edges[1].back
     assert g.nodes[0].rank == 1
+}
+
+test "draws bottom-up and right-to-left by mirroring" {
+    for way in ["TD", "BT", "LR", "RL"] {
+        let g = parse("flowchart $way\n A-->B")?
+        let size = layout(mut g)
+        assert g.reversed == (way == "BT" || way == "RL")
+        assert size.0 > 0 && size.1 > 0
+    }
+    let down = render("graph TD\n A-->B")?
+    let up = render("graph BT\n A-->B")?
+    assert down != up
+}
+
+test "wraps long labels at spaces" {
+    let g = parse("graph TD\n A[one two three four five six seven eight nine ten eleven]")?
+    assert g.nodes[0].label == "one two three four five six\nseven eight nine ten eleven"
+}
+
+test "a link to a subgraph stops at its border and keeps it below" {
+    let g = parse("graph TD\n X-->s\n subgraph s\n  A-->B\n end\n s-->Z")?
+    layout(mut g)
+    assert g.nodes.len() > 3
+    assert g.edges[0].to_group == 0
+    for i in 0..g.nodes.len() {
+        assert g.nodes[i].id != "s"
+    }
+}
+
+test "a longer link spans more ranks" {
+    let g = parse("graph TD\n A--->B\n A-->C\n A-...->D\n A===>E\n A----F")?
+    layout(mut g)
+    assert g.nodes[1].rank == 2
+    assert g.nodes[2].rank == 1
+    assert g.nodes[3].rank == 3
+    assert g.nodes[4].rank == 2
+    assert g.nodes[5].rank == 2
+}
+
+test "an invisible link ranks but is not drawn" {
+    let g = parse("graph TD\n A~~~B")?
+    layout(mut g)
+    assert g.nodes[1].rank == 1
+    assert !render("graph TD\n A~~~B")?.contains("class=\"edge\"")
+}
+
+test "a link from a node to itself is drawn" {
+    let svg = render("graph TD\n A-->|again| A")?
+    assert svg.contains("class=\"edge\"")
+    assert svg.contains("again")
+}
+
+test "reads the @{ } syntax" {
+    let g = parse("graph TD\n A@{ shape: diamond, label: \"Is it, {really}?\" } --> B@{ shape: cyl }")?
+    assert g.nodes[0].shape == .Diamond
+    assert g.nodes[0].label == "Is it, {really}?"
+    assert g.nodes[1].shape == .Cylinder
+    assert g.nodes[1].label == "B"
+    assert (try parse("graph TD\n A@{ shape: cloud }")).is_err()
+    let many = parse("graph TD\n a@{ shape: manual-file } --> b@{ shape: procs } --> c@{ shape: sm-circ } --> d@{ shape: doc }")?
+    assert many.nodes[0].shape == .FlippedTriangle
+    assert many.nodes[1].shape == .StackedRect
+    assert many.nodes[2].label == ""
+    assert render("graph TD\n a@{ shape: bolt } --> b@{ shape: braces }")?.contains("class=\"node\"")
+}
+
+test "markdown, entities and semicolons inside labels" {
+    let g = parse("graph TD\n A[\"`**bold** and *soft*`\"] --> B[a; b] ; C[say #quot;hi#quot;]")?
+    assert g.nodes[0].label == "bold and soft"
+    assert g.nodes[1].label == "a; b"
+    assert g.nodes[2].label == "say \"hi\""
+}
+
+test "front matter title, accessibility lines and a header without direction" {
+    let g = parse("---\ntitle: My chart\n---\nflowchart\n accTitle: x\n accDescr {\n more\n }\n A-->B")?
+    assert g.title == "My chart"
+    assert g.nodes.len() == 2
+    assert render("---\ntitle: My chart\n---\nflowchart\n A-->B")?.contains("My chart")
+}
+
+test "a subgraph with no outside link follows its own direction" {
+    let g = parse("graph TD\n X-->Y\n subgraph s\n  direction LR\n  A-->B-->C\n end")?
+    layout(mut g)
+    assert g.parts.len() == 1
+    assert g.parts[0].graph.horizontal
+    assert g.parts[0].graph.nodes.len() == 3
+    assert g.parts[0].graph.nodes[0].y == g.parts[0].graph.nodes[2].y
+    // With a link crossing the border, Mermaid ignores the direction.
+    let tied = parse("graph TD\n X-->A\n subgraph s\n  direction LR\n  A-->B\n end")?
+    assert tied.parts.len() == 0
+}
+
+test "a stand-alone subgraph can still be linked as a whole" {
+    let g = parse("graph TD\n X-->s\n subgraph s\n  direction LR\n  A-->B\n end\n s-->Z")?
+    layout(mut g)
+    assert g.parts.len() == 1
+    assert g.edges.len() == 2
+}
+
+test "a long cycle is cut where it returns, not at an earlier-named node" {
+    let g = parse("graph TD\n P\n S-->A\n A-->Q\n Q-->P\n P-->V\n V-->A")?
+    layout(mut g)
+    assert !g.edges[2].back
+    assert g.edges[4].back
+}
+
+test "a written backslash-n breaks the line" {
+    let g = parse("graph TD\n A[\"one\\ntwo\"]")?
+    assert g.nodes[0].label == "one\ntwo"
 }

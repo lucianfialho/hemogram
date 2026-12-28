@@ -47,32 +47,29 @@ flowchart LR
 
 | | |
 |---|---|
-| Direction | `graph` / `flowchart` with `TD`, `TB`, `LR` |
-| Shapes | `[ ]` `( )` `(( ))` `((( )))` `([ ])` `[( )]` `[[ ]]` `{ }` `{{ }}` `> ]` `[/ /]` `[\ \]` `[/ \]` `[\ /]` |
-| Links | `-->` `---` `==>` `-.->` `--o` `--x` `<-->`, with `\|labels\|` or `-- labels -->`, and `A & B --> C` |
-| Grouping | nested `subgraph ... end` |
-| Text | `<br/>` in labels, hyphens inside ids |
+| Direction | `graph` / `flowchart` with `TD`, `TB`, `BT`, `LR`, `RL` |
+| Shapes | `[ ]` `( )` `(( ))` `((( )))` `([ ])` `[( )]` `[[ ]]` `{ }` `{{ }}` `> ]` `[/ /]` `[\ \]` `[/ \]` `[\ /]`, and every documented `@{ shape: ... }` name |
+| Links | `-->` `---` `==>` `-.->` `--o` `--x` `<-->` `~~~`, longer forms, self-links, with `\|labels\|` or `-- labels -->`, and `A & B --> C` |
+| Grouping | nested `subgraph ... end`, links to and from a subgraph, `direction` inside one that no link crosses |
+| Text | `<br/>`, wrapping of long labels, markdown strings shown as plain text, a front matter `title`, hyphens inside ids |
 | Styling | `classDef`, `class`, `:::`, `style` |
 | Fonts | `font-family`, `font-size`, `font-weight`, `font-style`, and `%%{init}%%` with `fontFamily` / `fontSize` |
 
 Styles accept `fill`, `stroke`, `stroke-width`, `stroke-dasharray` and `color`. `click` and `linkStyle` are ignored.
 
-**Not supported:** links to a subgraph, `direction` inside a subgraph (ignored), the `@{ shape: ... }` syntax,
-`BT` and `RL`, markdown in labels, and every other diagram type. Long text is not wrapped. The command line
-estimates text width, so an unusual font may not fit (the playground measures it). Large graphs get wavy long edges.
+**Not supported:** icons, images, edge ids, collapsed subgraphs, bold or italic
+text, and every diagram type other than flowcharts. The command line estimates text width, so an unusual font
+may not fit (the playground measures it). Large graphs get wavy long edges.
+
+For more than flowcharts, use Blood's own [`mermaid` package](https://github.com/anomalyco/blood/tree/main/pkg/mermaid).
 
 ## Roadmap
 
-In the order planned. No dates.
+No dates.
 
-- [ ] Wrap long labels
-- [ ] `BT` and `RL` directions
-- [ ] Links to and from a subgraph
-- [ ] `direction` inside a subgraph
-- [ ] Markdown in labels and the `@{ shape: ... }` syntax
 - [ ] Shorter, straighter edges in large graphs
 
-Other diagram types are not planned for now.
+Other diagram types are not planned.
 
 ## About the numbers
 
