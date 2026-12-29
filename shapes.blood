@@ -1,0 +1,176 @@
+namespace hemogram
+
+// The shapes that only have a name, as in `A@{ shape: doc }`.
+
+fn named_shape(name: str, line: u64) -> Shape fails { ParseError } {
+    match name {
+        "rect" | "proc" | "process" | "rectangle" | "squareRect" | "note" => .Rect,
+        "rounded" | "event" | "roundedRect" | "state" => .Round,
+        "stadium" | "terminal" | "pill" => .Stadium,
+        "fr-rect" | "subprocess" | "subproc" | "framed-rectangle" | "subroutine" => .Subroutine,
+        "cyl" | "db" | "database" | "cylinder" => .Cylinder,
+        "circle" | "circ" => .Circle,
+        "diam" | "decision" | "diamond" | "question" => .Diamond,
+        "hex" | "hexagon" | "prepare" => .Hexagon,
+        "lean-r" | "lean-right" | "in-out" | "lean_right" => .Lean,
+        "lean-l" | "lean-left" | "out-in" | "lean_left" => .LeanBack,
+        "trap-b" | "priority" | "trapezoid-bottom" | "trapezoid" => .Trapezoid,
+        "trap-t" | "manual" | "trapezoid-top" | "inv-trapezoid" | "inv_trapezoid" => .TrapezoidUp,
+        "dbl-circ" | "double-circle" | "doublecircle" => .DoubleCircle,
+        "odd" | "rect_left_inv_arrow" => .Flag,
+        "notch-rect" | "card" | "notched-rectangle" => .Card,
+        "lin-rect" | "lined-rectangle" | "lined-process" | "lin-proc" | "shaded-process" => .LinedRect,
+        "sm-circ" | "start" | "small-circle" | "stateStart" => .SmallCircle,
+        "fr-circ" | "stop" | "framed-circle" | "stateEnd" => .FramedCircle,
+        "fork" | "join" | "forkJoin" => .Fork,
+        "hourglass" | "collate" => .Hourglass,
+        "brace" | "comment" | "brace-l" => .Brace,
+        "brace-r" => .BraceRight,
+        "braces" => .Braces,
+        "bolt" | "com-link" | "lightning-bolt" => .Bolt,
+        "doc" | "document" => .Document,
+        "delay" | "half-rounded-rectangle" => .Delay,
+        "h-cyl" | "das" | "horizontal-cylinder" => .SideCylinder,
+        "lin-cyl" | "disk" | "lined-cylinder" => .LinedCylinder,
+        "curv-trap" | "curved-trapezoid" | "display" => .Display,
+        "div-rect" | "div-proc" | "divided-rectangle" | "divided-process" => .DividedRect,
+        "tri" | "extract" | "triangle" => .Triangle,
+        "win-pane" | "internal-storage" | "window-pane" => .WindowPane,
+        "f-circ" | "junction" | "filled-circle" => .Junction,
+        "notch-pent" | "loop-limit" | "notched-pentagon" => .LoopLimit,
+        "flip-tri" | "manual-file" | "flipped-triangle" => .FlippedTriangle,
+        "sl-rect" | "manual-input" | "sloped-rectangle" => .SlopedRect,
+        "docs" | "documents" | "st-doc" | "stacked-document" => .Documents,
+        "st-rect" | "procs" | "processes" | "stacked-rectangle" => .StackedRect,
+        "bow-rect" | "stored-data" | "bow-tie-rectangle" => .BowTie,
+        "cross-circ" | "summary" | "crossed-circle" => .CrossedCircle,
+        "tag-doc" | "tagged-document" => .TaggedDocument,
+        "tag-rect" | "tagged-rectangle" | "tag-proc" | "tagged-process" => .TaggedRect,
+        "flag" | "paper-tape" => .PaperTape,
+        "lin-doc" | "lined-document" => .LinedDocument,
+        "datastore" | "data-store" => .DataStore,
+        "folder" | "directory" => .Folder,
+        "text" => .Plain,
+        _ => fail .Bad { line: line },
+    }
+}
+
+/// Small marks that carry no text.
+fn is_mark(shape: Shape) -> bool {
+    shape == .SmallCircle || shape == .FramedCircle || shape == .Junction || shape == .CrossedCircle
+        || shape == .Fork || shape == .Hourglass || shape == .Bolt
+}
+
+/// How much a named shape adds to the box of a plain label: (width, height).
+fn room(shape: Shape) -> (u64, u64) {
+    if shape == .Triangle || shape == .FlippedTriangle {
+        (64, 40)
+    } else if shape == .Document || shape == .LinedDocument || shape == .TaggedDocument || shape == .PaperTape {
+        (16, 16)
+    } else if shape == .Documents {
+        (24, 24)
+    } else if shape == .StackedRect {
+        (16, 12)
+    } else if shape == .SideCylinder || shape == .Display || shape == .Delay || shape == .BowTie {
+        (32, 0)
+    } else if shape == .LinedCylinder {
+        (0, 16)
+    } else if shape == .Folder || shape == .WindowPane || shape == .DividedRect || shape == .SlopedRect {
+        (16, 16)
+    } else if shape == .LinedRect || shape == .Card || shape == .LoopLimit || shape == .Braces {
+        (16, 0)
+    } else {
+        (0, 0)
+    }
+}
+
+/// Draws a named shape in the box (l, t)-(r, b). False when `shape` is not one of them.
+fn draw_named(mut out: str, shape: Shape, l: u64, t: u64, r: u64, b: u64, paint: str, sideways: bool) -> bool {
+    let x = (l + r) / 2
+    let y = (t + b) / 2
+    let hw = (r - l) / 2
+    let hh = (b - t) / 2
+    let line: str = "fill=\"none\" stroke=\"#e5383b\" stroke-width=\"1.5\""
+    if shape == .Card {
+        path(mut out, "M ${l + 12} $t L $r $t L $r $b L $l $b L $l ${t + 12} Z", paint)
+    } else if shape == .LinedRect {
+        path(mut out, "M $l $t L $r $t L $r $b L $l $b Z M ${l + 10} $t L ${l + 10} $b", paint)
+    } else if shape == .SmallCircle || shape == .Junction {
+        out.push("<circle class=\"node\" cx=\"$x\" cy=\"$y\" r=\"$hw\" fill=\"#e5383b\"/>\n")
+    } else if shape == .FramedCircle {
+        out.push("<circle class=\"node\" cx=\"$x\" cy=\"$y\" r=\"$hw\" $paint/>\n")
+        out.push("<circle cx=\"$x\" cy=\"$y\" r=\"${hw - 5}\" fill=\"#e5383b\"/>\n")
+    } else if shape == .CrossedCircle {
+        out.push("<circle class=\"node\" cx=\"$x\" cy=\"$y\" r=\"$hw\" $paint/>\n")
+        let d = hw * 7 / 10
+        out.push("<path d=\"M ${x - d} ${y - d} L ${x + d} ${y + d} M ${x + d} ${y - d} L ${x - d} ${y + d}\" $line/>\n")
+    } else if shape == .Fork {
+        out.push("<rect class=\"node\" x=\"$l\" y=\"$t\" width=\"${r - l}\" height=\"${b - t}\" fill=\"#e5383b\"/>\n")
+    } else if shape == .Hourglass {
+        path(mut out, "M $l $t L $r $t L $l $b L $r $b Z", paint)
+    } else if shape == .Bolt {
+        path(mut out, "M ${x + 4} $t L $l ${y + 4} L $x ${y + 4} L ${x - 4} $b L $r ${y - 4} L $x ${y - 4} Z", paint)
+    } else if shape == .Brace || shape == .BraceRight || shape == .Braces {
+        out.push("<rect class=\"node\" x=\"$l\" y=\"$t\" width=\"${r - l}\" height=\"${b - t}\" fill=\"none\" stroke=\"none\"/>\n")
+        if shape != .BraceRight {
+            out.push("<path d=\"M ${l + 10} $t Q $l $t $l ${t + 10} L $l ${y - 6} L ${l - 6} $y L $l ${y + 6} L $l ${b - 10} Q $l $b ${l + 10} $b\" $line/>\n")
+        }
+        if shape != .Brace {
+            out.push("<path d=\"M ${r - 10} $t Q $r $t $r ${t + 10} L $r ${y - 6} L ${r + 6} $y L $r ${y + 6} L $r ${b - 10} Q $r $b ${r - 10} $b\" $line/>\n")
+        }
+    } else if shape == .Document || shape == .LinedDocument || shape == .TaggedDocument {
+        path(mut out, "M $l $t L $r $t L $r ${b - 6} Q ${x + hw / 2} ${b - 18} $x ${b - 6} Q ${x - hw / 2} ${b + 6} $l ${b - 6} Z", paint)
+        if shape == .LinedDocument { out.push("<path d=\"M ${l + 10} $t L ${l + 10} ${b - 4}\" $line/>\n") }
+        if shape == .TaggedDocument { out.push("<path d=\"M ${r - 18} ${b - 11} L $r ${b - 24}\" $line/>\n") }
+    } else if shape == .Documents {
+        out.push("<path d=\"")
+        out.push("M ${l + 8} $t L $r $t L $r ${b - 16} L ${r - 8} ${b - 16} L ${r - 8} ${t + 8} L ${l + 8} ${t + 8} Z")
+        out.push("\" $paint/>\n")
+        path(mut out, "M $l ${t + 8} L ${r - 8} ${t + 8} L ${r - 8} ${b - 6} Q ${x + hw / 2} ${b - 18} $x ${b - 6} Q ${x - hw / 2} ${b + 6} $l ${b - 6} Z", paint)
+    } else if shape == .StackedRect {
+        out.push("<path d=\"")
+        out.push("M ${l + 8} $t L $r $t L $r ${b - 8} L ${l + 8} ${b - 8} Z")
+        out.push("\" $paint/>\n")
+        path(mut out, "M $l ${t + 8} L ${r - 8} ${t + 8} L ${r - 8} $b L $l $b Z", paint)
+    } else if shape == .PaperTape {
+        path(mut out, "M $l ${t + 6} Q ${x - hw / 2} ${t + 18} $x ${t + 6} Q ${x + hw / 2} ${t - 6} $r ${t + 6} L $r ${b - 6} Q ${x + hw / 2} ${b - 18} $x ${b - 6} Q ${x - hw / 2} ${b + 6} $l ${b - 6} Z", paint)
+    } else if shape == .Delay {
+        path(mut out, "M $l $t L ${r - hh} $t A $hh $hh 0 0 1 ${r - hh} $b L $l $b Z", paint)
+    } else if shape == .SideCylinder {
+        path(mut out, "M ${l + 8} $t L ${r - 8} $t A 8 $hh 0 0 1 ${r - 8} $b L ${l + 8} $b A 8 $hh 0 0 1 ${l + 8} $t Z M ${r - 8} $t A 8 $hh 0 0 0 ${r - 8} $b", paint)
+    } else if shape == .LinedCylinder {
+        path(mut out, "M $l ${t + 7} A $hw 7 0 0 1 $r ${t + 7} L $r ${b - 7} A $hw 7 0 0 1 $l ${b - 7} Z M $l ${t + 7} A $hw 7 0 0 0 $r ${t + 7} M $l ${t + 14} A $hw 7 0 0 0 $r ${t + 14}", paint)
+    } else if shape == .Display {
+        path(mut out, "M ${l + 18} $t L ${r - 14} $t Q ${r + 8} $y ${r - 14} $b L ${l + 18} $b L $l $y Z", paint)
+    } else if shape == .DividedRect {
+        path(mut out, "M $l $t L $r $t L $r $b L $l $b Z M $l ${t + 10} L $r ${t + 10}", paint)
+    } else if shape == .Triangle {
+        path(mut out, "M $x $t L $r $b L $l $b Z", paint)
+    } else if shape == .FlippedTriangle {
+        path(mut out, "M $l $t L $r $t L $x $b Z", paint)
+    } else if shape == .WindowPane {
+        path(mut out, "M $l $t L $r $t L $r $b L $l $b Z M ${l + 10} $t L ${l + 10} $b M $l ${t + 10} L $r ${t + 10}", paint)
+    } else if shape == .LoopLimit {
+        path(mut out, "M ${l + 14} $t L ${r - 14} $t L $r ${t + 14} L $r $b L $l $b L $l ${t + 14} Z", paint)
+    } else if shape == .SlopedRect {
+        path(mut out, "M $l ${t + 14} L $r $t L $r $b L $l $b Z", paint)
+    } else if shape == .BowTie {
+        path(mut out, "M ${l + 10} $t L $r $t Q ${r - 20} $y $r $b L ${l + 10} $b Q ${l - 10} $y ${l + 10} $t Z", paint)
+    } else if shape == .TaggedRect {
+        path(mut out, "M $l $t L $r $t L $r $b L $l $b Z M ${r - 14} $b L $r ${b - 14}", paint)
+    } else if shape == .DataStore {
+        out.push("<rect class=\"node\" x=\"$l\" y=\"$t\" width=\"${r - l}\" height=\"${b - t}\" fill=\"#3a0c11\" stroke=\"none\"/>\n")
+        out.push("<path d=\"M $l $t L $r $t M $l $b L $r $b\" $line/>\n")
+    } else if shape == .Folder {
+        path(mut out, "M $l $t L ${l + hw * 2 / 3} $t L ${l + hw * 2 / 3 + 8} ${t + 8} L $r ${t + 8} L $r $b L $l $b Z", paint)
+    } else if shape == .Plain {
+        out.push("<rect class=\"node\" x=\"$l\" y=\"$t\" width=\"${r - l}\" height=\"${b - t}\" fill=\"none\" stroke=\"none\"/>\n")
+    } else {
+        return false
+    }
+    true
+}
+
+fn path(mut out: str, d: str, paint: str) {
+    out.push("<path class=\"node\" d=\"$d\" $paint/>\n")
+}

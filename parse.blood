@@ -1,17 +1,17 @@
 namespace hemogram
 
-@derive(Copy, Eq) pub enum Shape { Rect, Round, Diamond, Circle, DoubleCircle, Stadium, Cylinder, Subroutine, Hexagon, Flag, Lean, LeanBack, Trapezoid, TrapezoidUp, Dummy }
+@derive(Copy, Eq) pub enum Shape { Rect, Round, Diamond, Circle, DoubleCircle, Stadium, Cylinder, Subroutine, Hexagon, Flag, Lean, LeanBack, Trapezoid, TrapezoidUp, Card, LinedRect, SmallCircle, FramedCircle, Fork, Hourglass, Brace, BraceRight, Braces, Bolt, Document, Delay, SideCylinder, LinedCylinder, Display, DividedRect, Triangle, WindowPane, Junction, LoopLimit, FlippedTriangle, SlopedRect, Documents, StackedRect, BowTie, CrossedCircle, TaggedDocument, TaggedRect, PaperTape, LinedDocument, DataStore, Folder, Plain, Frame, Dummy }
 
-pub struct Node { id: str, label: str, shape: Shape, rank: u64 = 0, x: u64 = 0, y: u64 = 0, w: u64 = 0, h: u64 = 0, lo: u64 = 0, hi: u64 = 0, group: u64 = 1000000000, style: str = "", ink: str = "", size: u64 = 0 }
+pub struct Node { id: str, label: str, shape: Shape, rank: u64 = 0, x: u64 = 0, y: u64 = 0, w: u64 = 0, h: u64 = 0, lo: u64 = 0, hi: u64 = 0, group: u64 = 1000000000, style: str = "", ink: str = "", size: u64 = 0, part: u64 = 1000000000, loop_room: u64 = 0 }
 
-@derive(Copy, Eq) pub enum Stroke { Solid, Dotted, Thick }
+@derive(Copy, Eq) pub enum Stroke { Solid, Dotted, Thick, Invisible }
 
 @derive(Copy, Eq) pub enum Tip { None, Arrow, Circle, Cross }
 
-pub struct Edge { from: u64, to: u64, label: str, stroke: Stroke, tip: Tip, tail: Tip, back: bool = false, chain: Vec<u64> }
+pub struct Edge { from: u64, to: u64, label: str, stroke: Stroke, tip: Tip, tail: Tip, back: bool = false, chain: Vec<u64>, len: u64 = 1, from_group: u64 = 1000000000, to_group: u64 = 1000000000 }
 
 /// A subgraph. `parent` is NONE at the top level; the box is filled in by the layout.
-pub struct Group { id: str, title: str, parent: u64, x0: u64 = 0, y0: u64 = 0, x1: u64 = 0, y1: u64 = 0, style: str = "", ink: str = "" }
+pub struct Group { id: str, title: str, parent: u64, x0: u64 = 0, y0: u64 = 0, x1: u64 = 0, y1: u64 = 0, style: str = "", ink: str = "", dir: u64 = 0 }
 
 /// `classDef name css`.
 pub struct Class { name: str, css: str }
@@ -21,7 +21,10 @@ pub struct Mark { id: str, kind: str, css: str }
 
 pub const NONE: u64 = 1000000000
 
-pub struct Graph { horizontal: bool, nodes: Vec<Node>, edges: Vec<Edge>, groups: Vec<Group>, classes: Vec<Class>, marks: Vec<Mark>, font: str, size: u64, widths: Vec<Width> }
+pub struct Graph { horizontal: bool, nodes: Vec<Node>, edges: Vec<Edge>, groups: Vec<Group>, classes: Vec<Class>, marks: Vec<Mark>, font: str, size: u64, widths: Vec<Width>, reversed: bool = false, span: u64 = 0, breadth: u64 = 0, title: str = "", parts: Vec<Part> }
+
+/// A subgraph laid out on its own, because it has a direction and no link crosses it.
+pub struct Part { graph: Graph, style: str, ink: str }
 
 /// A label measured by whoever draws the SVG, from a `%%width 87 Some label` line.
 pub struct Width { label: str, px: u64 }
@@ -41,8 +44,52 @@ fn is_id_byte(b: u8) -> bool {
 fn unquote(s: str) -> str {
     let t = s.trim()
     let bare: str = if t.len() >= 2 && t.starts_with("\"") && t.ends_with("\"") { t[1..t.len() - 1].clone() } else { t }
-    bare.replace("<br />", "\n").replace("<br/>", "\n").replace("<br>", "\n")
+    // A markdown string is shown as plain text.
+    let text: str = if bare.len() >= 2 && bare.starts_with("`") && bare.ends_with("`") {
+        let inner: str = bare[1..bare.len() - 1].clone()
+        inner.replace("**", "").replace("__", "").replace("*", "")
+    } else {
+        bare
+    }
+    text.replace("\\n", "\n").replace("<br />", "\n").replace("<br/>", "\n").replace("<br>", "\n")
+        .replace("#quot;", "\"").replace("#lt;", "<").replace("#gt;", ">").replace("#59;", ";")
+        .replace("#124;", "|").replace("#35;", "#").replace("#amp;", "&")
 }
+
+/// Breaks lines longer than `WRAP` characters at spaces.
+fn wrap(s: str) -> str {
+    let out: str = ""
+    let first = true
+    for line in s.split("\n") {
+        if !first { out.push("\n") }
+        first = false
+        let used: u64 = 0
+        for word in line.trim().split(" ") {
+            let n = chars(word)
+            if used > 0 && used + 1 + n > WRAP {
+                out.push("\n")
+                used = 0
+            } else if used > 0 {
+                out.push(" ")
+                used += 1
+            }
+            out.push(word)
+            used += n
+        }
+    }
+    out
+}
+
+fn chars(s: str) -> u64 {
+    let n: u64 = 0
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b < 128 || b >= 192 { n += 1 }
+    }
+    n
+}
+
+const WRAP: u64 = 28
 
 /// Where the id starting at `start` ends. A hyphen belongs to it only between two
 /// id characters, so `api-gateway-->db` reads as expected.
@@ -132,7 +179,17 @@ fn read_node(mut g: Graph, s: str, start: u64, line: u64) -> (u64, u64) fails { 
 
     let n: u64 = 0
     let after = j
-    if open == 0 {
+    if tail.starts_with("@{") {
+        let end = closing_brace(s, j + 2)
+        if end == s.len() { fail .Bad { line: line } }
+        let body: str = s[j + 2..end].clone()
+        let name = setting(body, "shape").trim()
+        let text = setting(body, "label")
+        let chosen = if name.is_empty() { Shape.Rect } else { named_shape(name, line)? }
+        let label: str = if is_mark(chosen) { "" } else if text.is_empty() { id.clone() } else { unquote(text) }
+        n = g.upsert(id, label, chosen, true)
+        after = end + 1
+    } else if open == 0 {
         n = g.upsert(id, id, shape, false)
     } else {
         // A quoted label may hold the closing bracket, so look past the quotes first.
@@ -178,7 +235,18 @@ fn read_nodes(mut g: Graph, s: str, start: u64, group: u64, line: u64) -> (Vec<u
     (move list, k)
 }
 
-struct Link { stroke: Stroke, tip: Tip, tail: Tip, label: str, end: u64 }
+/// The `}` that closes an attribute block, skipping quoted text.
+fn closing_brace(s: str, start: u64) -> u64 {
+    let quoted = false
+    for i in start..s.len() {
+        let b = s.byte(i)
+        if b == 34 { quoted = !quoted }
+        if b == 125 && !quoted { return i }
+    }
+    s.len()
+}
+
+struct Link { stroke: Stroke, tip: Tip, tail: Tip, label: str, end: u64, len: u64 }
 
 fn tip_at(s: str, k: u64) -> Tip {
     if k >= s.len() { return .None }
@@ -198,10 +266,18 @@ fn read_link(s: str, start: u64, line: u64) -> Link fails { ParseError } {
     let stroke = Stroke.Solid
     let label: str = ""
     let k = i + 2
+    // How many ranks the link asks to span: each extra dash, dot or tilde is one more.
+    let run: u64 = 0
     let rest: str = s[i..s.len()].clone()
-    if rest.starts_with("-.") {
+    if rest.starts_with("~~~") {
+        stroke = .Invisible
+        k = i
+        while k < s.len() && s.byte(k) == 126 { k += 1 }
+        run = k - i - 2
+    } else if rest.starts_with("-.") {
         stroke = .Dotted
-        while k < s.len() && s.byte(k) == 46 { k += 1 }
+        k = i + 1
+        while k < s.len() && s.byte(k) == 46 { k += 1; run += 1 }
         if k < s.len() && s.byte(k) == 45 {
             k += 1
         } else {
@@ -209,19 +285,25 @@ fn read_link(s: str, start: u64, line: u64) -> Link fails { ParseError } {
             if end == s.len() { fail .Bad { line: line } }
             label = unquote(s[k..end].clone())
             k = end + 2
+            run = 1
         }
     } else if rest.starts_with("--") || rest.starts_with("==") {
         let mark: u8 = s.byte(i)
         if mark == 61 { stroke = .Thick }
         let close: str = if mark == 61 { "==" } else { "--" }
         while k < s.len() && s.byte(k) == mark { k += 1 }
+        let from = i
         if tip_at(s, k) == .None && k == i + 2 {
             let end = s.find_from(close, k) ?? s.len()
             if end == s.len() { fail .Bad { line: line } }
             label = unquote(s[k..end].clone())
+            from = end
             k = end + 2
             while k < s.len() && s.byte(k) == mark { k += 1 }
         }
+        let dashes = k - from
+        let spare: u64 = if tip_at(s, k) == .None { 2 } else { 1 }
+        run = if dashes > spare { dashes - spare } else { 1 }
     } else {
         fail .Bad { line: line }
     }
@@ -234,7 +316,7 @@ fn read_link(s: str, start: u64, line: u64) -> Link fails { ParseError } {
         label = unquote(s[k + 1..end].clone())
         k = end + 1
     }
-    Link { stroke: stroke, tip: tip, tail: tail, label: label, end: k }
+    Link { stroke: stroke, tip: tip, tail: tail, label: label, end: k, len: std.num.min(std.num.max(run, 1), 8) }
 }
 
 /// A node belongs to the innermost subgraph that mentions it, as in Mermaid. Between
@@ -260,7 +342,7 @@ fn read_statement(mut g: Graph, s: str, group: u64, line: u64) fails { ParseErro
             for b in 0..next.0.len() {
                 g.edges.push(Edge {
                     from: from[a], to: next.0[b], label: link.label.clone(),
-                    stroke: link.stroke, tip: link.tip, tail: link.tail, chain: Vec.new<u64>()
+                    stroke: link.stroke, tip: link.tip, tail: link.tail, chain: Vec.new<u64>(), len: link.len
                 })
             }
         }
@@ -472,28 +554,85 @@ fn Graph.dress(mut g: Graph) {
     }
 }
 
+/// Splits a line at `;`, except inside quotes, brackets or `|labels|`.
+fn statements(line: str) -> Vec<str> {
+    let list = Vec.new<str>()
+    let quoted = false
+    let piped = false
+    let depth: u64 = 0
+    let from: u64 = 0
+    for i in 0..line.len() {
+        let b = line.byte(i)
+        if b == 34 { quoted = !quoted; continue }
+        if quoted { continue }
+        if b == 124 { piped = !piped }
+        if b == 91 || b == 40 || b == 123 { depth += 1 }
+        if (b == 93 || b == 41 || b == 125) && depth > 0 { depth -= 1 }
+        if b == 59 && depth == 0 && !piped {
+            list.push(line[from..i].clone())
+            from = i + 1
+        }
+    }
+    list.push(line[from..line.len()].clone())
+    list
+}
+
+fn direction(word: str) -> u64 {
+    match word {
+        "TD" | "TB" => 1,
+        "LR" => 2,
+        "BT" => 3,
+        "RL" => 4,
+        _ => 0,
+    }
+}
+
+fn empty_graph() -> Graph {
+    Graph { horizontal: false, nodes: Vec.new<Node>(), edges: Vec.new<Edge>(), groups: Vec.new<Group>(), classes: Vec.new<Class>(), marks: Vec.new<Mark>(), font: "", size: 14, widths: Vec.new<Width>(), parts: Vec.new<Part>() }
+}
+
 pub fn parse(text: str) -> Graph fails { ParseError } {
-    let g = Graph { horizontal: false, nodes: Vec.new<Node>(), edges: Vec.new<Edge>(), groups: Vec.new<Group>(), classes: Vec.new<Class>(), marks: Vec.new<Mark>(), font: "", size: 14, widths: Vec.new<Width>() }
+    let g = empty_graph()
     let header = false
     let line: u64 = 0
     let open = Vec.new<u64>()
+    let front = false        // inside a `---` block before the chart
+    let described = false    // inside `accDescr { ... }`
     for raw in text.lines() {
         line += 1
-        // Comments are read whole: a label in them may contain `;`.
-        if raw.trim().starts_with("%%") {
-            read_comment(mut g, raw.trim())
+        let whole = raw.trim()
+        if !header && whole == "---" {
+            front = !front
             continue
         }
-        for part in raw.split(";") {
-            let s = part.trim()
+        if front {
+            if whole.starts_with("title:") { g.title = unquote(whole[6..whole.len()].clone()) }
+            continue
+        }
+        if described {
+            if whole.ends_with("}") { described = false }
+            continue
+        }
+        // Comments are read whole: a label in them may contain `;`.
+        if whole.starts_with("%%") {
+            read_comment(mut g, whole)
+            continue
+        }
+        if header && (whole.starts_with("accTitle") || whole.starts_with("accDescr")) {
+            if whole.contains("{") && !whole.ends_with("}") { described = true }
+            continue
+        }
+        let parts = statements(raw)
+        for p in 0..parts.len() {
+            let s: str = parts[p].trim()
             if s.is_empty() || s.starts_with("%%") { continue }
             if !header {
-                if !s.starts_with("graph ") && !s.starts_with("flowchart ") { fail .Bad { line: line } }
-                if s.ends_with(" LR") {
-                    g.horizontal = true
-                } else if !s.ends_with(" TD") && !s.ends_with(" TB") {
-                    fail .Bad { line: line }
-                }
+                let words = head_tail(s)
+                if words.0 != "graph" && words.0 != "flowchart" && words.0 != "flowchart-v2" && words.0 != "flowchart-elk" { fail .Bad { line: line } }
+                let way: u64 = if words.1.is_empty() { 1 } else { direction(words.1) }
+                if way == 0 { fail .Bad { line: line } }
+                g.horizontal = way == 2 || way == 4
+                g.reversed = way >= 3
                 header = true
                 continue
             }
@@ -505,20 +644,19 @@ pub fn parse(text: str) -> Graph fails { ParseError } {
                 if open.len() == 0 { fail .Bad { line: line } }
                 open.truncate(open.len() - 1)
             } else if s.starts_with("direction ") && open.len() > 0 {
-                // A subgraph follows the direction of the whole chart.
-                continue
+                let way = direction(s[10..s.len()].trim())
+                if way == 0 { fail .Bad { line: line } }
+                g.groups[current].dir = way
             } else if !read_styling(mut g, s) {
                 read_statement(mut g, s, current, line)?
             }
         }
     }
     if !header || open.len() > 0 { fail .Bad { line: line } }
-    // Links to a subgraph itself are not supported: say so rather than draw a stray box.
-    for i in 0..g.nodes.len() {
-        for c in 0..g.groups.len() {
-            if g.nodes[i].id == g.groups[c].id { fail .Bad { line: line } }
-        }
-    }
+    g.attach(line)?
     g.dress()
+    for i in 0..g.nodes.len() { g.nodes[i].label = wrap(g.nodes[i].label) }
+    for e in 0..g.edges.len() { g.edges[e].label = wrap(g.edges[e].label) }
+    g.isolate()
     g
 }

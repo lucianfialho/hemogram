@@ -1,0 +1,207 @@
+namespace hemogram
+
+// Links that name a subgraph, and subgraphs that run in their own direction.
+
+/// The subgraph a node name stands for, or NONE when it is a real node.
+fn named_group(g: Graph, i: u64) -> u64 {
+    for c in 0..g.groups.len() {
+        if g.nodes[i].id == g.groups[c].id { return c }
+    }
+    NONE
+}
+
+/// Nodes of a subgraph that no link inside it enters (`entry`) or leaves.
+fn ends(g: Graph, c: u64, entry: bool) -> Vec<u64> {
+    let list = Vec.new<u64>()
+    let all = Vec.new<u64>()
+    for i in 0..g.nodes.len() {
+        if !inside(g, g.nodes[i].group, c) || named_group(g, i) != NONE { continue }
+        all.push(i)
+        let free = true
+        for e in 0..g.edges.len() {
+            let near = if entry { g.edges[e].to } else { g.edges[e].from }
+            let far = if entry { g.edges[e].from } else { g.edges[e].to }
+            if near == i && far != i && named_group(g, far) == NONE && inside(g, g.nodes[far].group, c) { free = false }
+        }
+        if free { list.push(i) }
+    }
+    if list.len() == 0 { return all }
+    list
+}
+
+/// Turns a link to or from a subgraph into a link between two of its nodes, which the
+/// drawing cuts at the border. Hidden links keep the whole subgraph on one side.
+fn Graph.attach(mut g: Graph, line: u64) fails { ParseError } {
+    let stands = Vec.new<u64>()
+    let any = false
+    for i in 0..g.nodes.len() {
+        let c = named_group(g, i)
+        if c != NONE { any = true }
+        stands.push(c)
+    }
+    if !any { return }
+
+    let hidden = Vec.new<Edge>()
+    for e in 0..g.edges.len() {
+        let from = g.edges[e].from
+        let to = g.edges[e].to
+        let a = stands[from]
+        let b = stands[to]
+        if a == NONE && b == NONE { continue }
+        // A subgraph cannot link to itself or to something it holds.
+        if a != NONE && b != NONE && (inside(g, a, b) || inside(g, b, a)) { fail .Bad { line: line } }
+        if a != NONE && b == NONE && inside(g, g.nodes[to].group, a) { fail .Bad { line: line } }
+        if b != NONE && a == NONE && inside(g, g.nodes[from].group, b) { fail .Bad { line: line } }
+        let leaving = Vec.new<u64>()
+        let entering = Vec.new<u64>()
+        if a == NONE { leaving.push(from) } else { leaving = ends(g, a, false) }
+        if b == NONE { entering.push(to) } else { entering = ends(g, b, true) }
+        if leaving.len() == 0 || entering.len() == 0 { fail .Bad { line: line } }
+        let start = leaving[leaving.len() - 1]
+        let finish = entering[0]
+        for x in 0..leaving.len() {
+            for y in 0..entering.len() {
+                if leaving[x] == start && entering[y] == finish { continue }
+                hidden.push(Edge { from: leaving[x], to: entering[y], label: "", stroke: .Invisible, tip: .None, tail: .None, chain: Vec.new<u64>(), from_group: a, to_group: b })
+            }
+        }
+        g.edges[e].from = start
+        g.edges[e].to = finish
+        g.edges[e].from_group = a
+        g.edges[e].to_group = b
+    }
+    for h in 0..hidden.len() {
+        g.edges.push(Edge { from: hidden[h].from, to: hidden[h].to, label: "", stroke: .Invisible, tip: .None, tail: .None, chain: Vec.new<u64>(), from_group: hidden[h].from_group, to_group: hidden[h].to_group })
+    }
+
+    // Drop the names that only stood for a subgraph.
+    let moved = Vec.new<u64>()
+    let nodes = Vec.new<Node>()
+    for i in 0..g.nodes.len() {
+        moved.push(nodes.len())
+        if stands[i] == NONE { nodes.push(g.nodes[i].clone()) }
+    }
+    for e in 0..g.edges.len() {
+        g.edges[e].from = moved[g.edges[e].from]
+        g.edges[e].to = moved[g.edges[e].to]
+    }
+    g.nodes = move nodes
+}
+
+/// Whether subgraph `c` asks for another direction and nothing crosses its border,
+/// which is when Mermaid honours `direction`.
+fn stands_alone(g: Graph, c: u64) -> bool {
+    let way = g.groups[c].dir
+    if way == 0 { return false }
+    let own: u64 = if g.horizontal { if g.reversed { 4 } else { 2 } } else { if g.reversed { 3 } else { 1 } }
+    if way == own { return false }
+    let held = false
+    for i in 0..g.nodes.len() {
+        if inside(g, g.nodes[i].group, c) { held = true }
+    }
+    for e in 0..g.edges.len() {
+        // Links to the subgraph itself stop at its border.
+        if g.edges[e].from_group == c || g.edges[e].to_group == c { continue }
+        let a = inside(g, g.nodes[g.edges[e].from].group, c)
+        let b = inside(g, g.nodes[g.edges[e].to].group, c)
+        if a != b { return false }
+    }
+    held
+}
+
+/// Moves each stand-alone subgraph into a graph of its own, drawn as a single node.
+fn Graph.isolate(mut g: Graph) {
+    let c: u64 = 0
+    while c < g.groups.len() {
+        if stands_alone(g, c) {
+            g.cut(c)
+            c = 0
+        } else {
+            c += 1
+        }
+    }
+}
+
+fn Graph.cut(mut g: Graph, c: u64) {
+    let sub = empty_graph()
+    sub.horizontal = g.groups[c].dir == 2 || g.groups[c].dir == 4
+    sub.reversed = g.groups[c].dir >= 3
+    sub.font = g.font.clone()
+    sub.size = g.size
+    for w in 0..g.widths.len() { sub.widths.push(Width { label: g.widths[w].label.clone(), px: g.widths[w].px }) }
+
+    // Subgraphs held by `c` move with it; the rest stay, renumbered.
+    let group_at = Vec.filled<u64>(g.groups.len(), NONE)
+    let gone = Vec.filled<bool>(g.groups.len(), false)
+    let kept = Vec.new<Group>()
+    for d in 0..g.groups.len() {
+        gone[d] = inside(g, d, c)
+        if !gone[d] {
+            group_at[d] = kept.len()
+            kept.push(g.groups[d].clone())
+        } else if d != c {
+            group_at[d] = sub.groups.len()
+            let held = g.groups[d].clone()
+            held.parent = if held.parent == c { NONE } else { group_at[held.parent] }
+            sub.groups.push(move held)
+        }
+    }
+    let node_at = Vec.filled<u64>(g.nodes.len(), 0)
+    let out = Vec.filled<bool>(g.nodes.len(), false)
+    let nodes = Vec.new<Node>()
+    for i in 0..g.nodes.len() {
+        out[i] = inside(g, g.nodes[i].group, c)
+        if out[i] {
+            node_at[i] = sub.nodes.len()
+            let node = g.nodes[i].clone()
+            node.group = if node.group == c { NONE } else { group_at[node.group] }
+            sub.nodes.push(move node)
+        } else {
+            node_at[i] = nodes.len()
+            let node = g.nodes[i].clone()
+            if node.group != NONE { node.group = group_at[node.group] }
+            nodes.push(move node)
+        }
+    }
+    let frame = nodes.len()
+    let above = g.groups[c].parent
+    let group = if above == NONE { NONE } else { group_at[above] }
+    nodes.push(Node { id: g.groups[c].id.clone(), label: g.groups[c].title.clone(), shape: .Frame, group: group, part: g.parts.len() })
+
+    let edges = Vec.new<Edge>()
+    for e in 0..g.edges.len() {
+        let edge = g.edges[e].clone()
+        let a = edge.from
+        let b = edge.to
+        let from_c = edge.from_group == c
+        let to_c = edge.to_group == c
+        if out[a] && out[b] && !from_c && !to_c {
+            edge.from = node_at[a]
+            edge.to = node_at[b]
+            if edge.from_group != NONE { edge.from_group = group_at[edge.from_group] }
+            if edge.to_group != NONE { edge.to_group = group_at[edge.to_group] }
+            sub.edges.push(move edge)
+            continue
+        }
+        edge.from = if out[a] { frame } else { node_at[a] }
+        edge.to = if out[b] { frame } else { node_at[b] }
+        // A link that ended on a subgraph now inside the frame ends on the frame.
+        if edge.from_group != NONE { edge.from_group = if gone[edge.from_group] { NONE } else { group_at[edge.from_group] } }
+        if edge.to_group != NONE { edge.to_group = if gone[edge.to_group] { NONE } else { group_at[edge.to_group] } }
+        let repeated = false
+        if edge.stroke == .Invisible {
+            for k in 0..edges.len() {
+                if edges[k].from == edge.from && edges[k].to == edge.to { repeated = true }
+            }
+        }
+        if !repeated { edges.push(move edge) }
+    }
+
+    let style: str = g.groups[c].style.clone()
+    let ink: str = g.groups[c].ink.clone()
+    g.groups = move kept
+    g.nodes = move nodes
+    g.edges = move edges
+    sub.isolate()
+    g.parts.push(Part { graph: move sub, style: style, ink: ink })
+}
