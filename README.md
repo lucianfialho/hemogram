@@ -63,6 +63,16 @@ may not fit (the playground measures it). Large graphs get wavy long edges.
 
 For more than flowcharts, use Blood's own [`mermaid` package](https://github.com/anomalyco/blood/tree/main/pkg/mermaid).
 
+## Bugs found in Blood's mermaid package
+
+hemogram doubles as a test bench: the [scoreboard](score/) draws the same charts with mermaid.js, hemogram and
+Blood's own `mermaid` package, and what differs gets a closer look. Reported so far:
+
+| Issue | What | Status |
+|---|---|---|
+| [anomalyco/blood#10753](https://github.com/anomalyco/blood/issues/10753) | `direction` ignored when a subgraph is linked | fixed |
+| [anomalyco/blood#10752](https://github.com/anomalyco/blood/issues/10752) | `A@{ shape: ... }` refused | open |
+
 ## Roadmap
 
 No dates.
